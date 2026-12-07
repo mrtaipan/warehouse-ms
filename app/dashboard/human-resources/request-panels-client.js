@@ -3,7 +3,8 @@
 import { useMemo, useState } from 'react'
 
 import styles from '../arkline/arkline.module.css'
-import { approveBirthdayGiftRequest, approveLeaveRequest } from './actions'
+import LeaveApprovalClient from './leave-approval-client'
+import { approveBirthdayGiftRequest } from './actions'
 import PublicRequestLinkClient from './public-request-link-client'
 
 function formatDateValue(value) {
@@ -682,20 +683,7 @@ export default function RequestPanelsClient({
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
                     {item.type === 'LEAVE' ? (
                       <>
-                        <form action={approveLeaveRequest}>
-                          <input type="hidden" name="request_id" value={item.rawId} />
-                          <input type="hidden" name="next_status" value="APPROVED" />
-                          <button type="submit" className={styles.primaryButton} style={{ minHeight: '30px', borderRadius: '999px', fontSize: '11px' }}>
-                            Approve
-                          </button>
-                        </form>
-                        <form action={approveLeaveRequest}>
-                          <input type="hidden" name="request_id" value={item.rawId} />
-                          <input type="hidden" name="next_status" value="REJECTED" />
-                          <button type="submit" className={styles.secondaryButton} style={{ minHeight: '30px', borderRadius: '999px', fontSize: '11px' }}>
-                            Reject
-                          </button>
-                        </form>
+                        <LeaveApprovalClient requestId={item.rawId} />
                       </>
                     ) : (
                       <>

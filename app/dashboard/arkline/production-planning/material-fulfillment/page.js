@@ -100,6 +100,15 @@ function formatCurrency(value) {
   }).format(amount)
 }
 
+function formatUnitPrice(value) {
+  return new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  }).format(Number(value || 0))
+}
+
 function normalizeMaterialRequirement(row) {
   return {
     id: String(row?.id || '').trim(),
@@ -642,7 +651,7 @@ async function createMaterialPurchaseOrderPreviewHtml(bundle) {
             ${item.notes ? `<div class="mt-1 text-[5.6pt] leading-relaxed text-gray-500">${buildMultilineHtml(item.notes)}</div>` : ''}
           </td>
           <td class="py-2 px-1 text-center text-gray-600">${escapeHtml(formatQty(item.qty))}</td>
-          <td class="py-2 px-1 text-right text-gray-600">${escapeHtml(formatIdr(item.price))}</td>
+          <td class="py-2 px-1 text-right text-gray-600">${escapeHtml(formatUnitPrice(item.price))}</td>
           <td class="py-2 px-1 text-right font-medium">${escapeHtml(formatIdr(item.amount))}</td>
         </tr>
       `

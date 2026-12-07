@@ -408,6 +408,13 @@ async function createPurchaseOrderPreviewHtml(bundle) {
       currency: 'IDR',
       maximumFractionDigits: 0,
     }).format(Number(value || 0))
+  const formatUnitPrice = (value) =>
+    new Intl.NumberFormat('id-ID', {
+      style: 'currency',
+      currency: 'IDR',
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    }).format(Number(value || 0))
 
   const productionCode = buildProductionCode(bundle.supplierCode, bundle.poId, bundle.poCreatedAt)
   const printableItems = bundle.items.map((item) => {
@@ -450,7 +457,7 @@ async function createPurchaseOrderPreviewHtml(bundle) {
             ${item.productionCode ? `<div class="mt-1 text-[7pt] font-semibold tracking-wide text-gray-600">Production Code: ${escapeHtml(item.productionCode)}</div>` : ''}
           </td>
           <td class="py-2 px-1 text-center text-gray-600">${escapeHtml(formatQuantity(item.qty))}</td>
-          <td class="py-2 px-1 text-right text-gray-600">${escapeHtml(formatIdr(item.price))}</td>
+          <td class="py-2 px-1 text-right text-gray-600">${escapeHtml(formatUnitPrice(item.price))}</td>
           <td class="py-2 px-1 text-right font-medium">${escapeHtml(formatIdr(item.amount))}</td>
         </tr>
       `

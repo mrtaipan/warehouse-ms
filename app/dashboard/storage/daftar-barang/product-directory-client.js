@@ -8,6 +8,7 @@ import { createClient } from '@/utils/supabase/browser'
 import { ADMIN_EMAIL } from '@/utils/permissions'
 import { getProfileByAuthenticatedUser } from '@/utils/user-profiles'
 import { getDisplayedReleaseCount, getProductReleaseState, matchesProductReleaseFilter } from './product-release-status'
+import { buildBundleTransferGroups } from '@/utils/bundle-group-transfer.mjs'
 
 const supabase = createClient()
 const BATCH_SIZE = 1000
@@ -2354,7 +2355,17 @@ export default function ProductDirectoryClient({ embedded = false, activeSection
       .filter((row) => Number(row.qty || 0) > 0),
     [effectivePackingRows, selectedRowIds]
   )
-  const transferButtonDisabled = !canSelectSkuRows || selectedHasMixedSources || (selectedTransferRows.length === 0 && selectedBundleDetailItems.length === 0) || bulkWorking || !['MOB', 'OI'].includes(normalizeUpper(filters.type))
+  const selectedBundleTransferGroups = useMemo(() => buildBundleTransferGroups(
+    bundleRows,
+    bundleComponentRows,
+    groupTransferRows,
+    selectedBundleDetailItems.map((item) => item.bundleId),
+    filters.type
+  ), [bundleRows, bundleComponentRows, groupTransferRows, selectedBundleDetailItems, filters.type])
+  const canTransferSelectedRows = canSelectSkuRows
+    ? selectedTransferRows.length > 0
+    : canSelectBundleRows && selectedPackingDetailItems.length === 0 && selectedBundleTransferGroups.some((group) => group.rows.some((row) => row.qty > 0))
+  const transferButtonDisabled = !canTransferSelectedRows || selectedHasMixedSources || bulkWorking || !['MOB', 'OI'].includes(normalizeUpper(filters.type))
   const bundleEligibility = useMemo(() => {
     if (!canSelectSkuRows) {
       return { canBundle: false, reason: 'Choose MOB or OI before creating a bundle.' }
@@ -2613,58 +2624,17 @@ export default function ProductDirectoryClient({ embedded = false, activeSection
     const targetType = getTransferTargetType(sourceType)
 
     if (selectedBundleDetailItems.length) {
-      const rows = selectedBundleDetailItems
-        .flatMap((item) => item.bundleComponentRows || [])
-        .filter((row) => row.sourceGroup === sourceType && Number(row.qty || 0) > 0)
-        .map((row) => ({
-          ...row,
-          rowId: 0,
-          sourceGroup: sourceType,
-          isBundle: true,
+      const groups = selectedBundleTransferGroups
+        .map((group) => ({
+          ...group,
+          rows: group.rows.filter((row) => row.qty > 0).sort((left, right) => compareSizeValues(left.size, right.size)),
         }))
-        .sort((left, right) =>
-          naturalSort.compare(left.sku, right.sku) ||
-          naturalSort.compare(left.size, right.size)
-        )
+        .filter((group) => group.rows.length > 0)
 
-      if (!sourceType || !targetType || rows.length === 0) {
+      if (!sourceType || !targetType || groups.length === 0) {
         setActionError('No transferable bundle rows found.')
         return
       }
-
-      const groupsByKey = new Map()
-      rows.forEach((row) => {
-        const groupKey = `${normalizeKey(row.grn)}::${normalizeKey(row.sku)}`
-        const group = groupsByKey.get(groupKey) || {
-          key: groupKey,
-          grn: row.grn,
-          sku: row.sku,
-          productName: row.productName,
-          photoUrl: row.photoUrl || '',
-          bundleUnitQty: Math.max(1, Number(row.bundleUnitQty || 1)),
-          rowsBySize: new Map(),
-        }
-        group.photoUrl = group.photoUrl || row.photoUrl || ''
-        const size = row.size || '-'
-        const sizeKey = normalizeKey(size)
-        const sizeRow = group.rowsBySize.get(sizeKey) || {
-          key: `${groupKey}::${sizeKey}`,
-          size,
-          qtyPcs: 0,
-          qty: 0,
-          sourceRows: [],
-        }
-        sizeRow.qtyPcs += Number(row.qty || 0)
-        sizeRow.qty = Math.floor(sizeRow.qtyPcs / group.bundleUnitQty)
-        sizeRow.sourceRows.push(row)
-        group.rowsBySize.set(sizeKey, sizeRow)
-        groupsByKey.set(groupKey, group)
-      })
-
-      const groups = Array.from(groupsByKey.values()).map((group) => ({
-        ...group,
-        rows: Array.from(group.rowsBySize.values()).sort((left, right) => compareSizeValues(left.size, right.size)),
-      }))
 
       setGroupTransferEditor({
         sourceType,
@@ -2779,11 +2749,16 @@ export default function ProductDirectoryClient({ embedded = false, activeSection
   async function saveGroupTransfer() {
     if (!canManage || !groupTransferEditor || bulkWorking) return
 
-    const transferRows = groupTransferEditor.groups.flatMap((group) => group.rows.flatMap((sizeRow) => {
+    const bundleSelections = groupTransferEditor.isBundle
+      ? groupTransferEditor.groups.flatMap((group) => group.rows.map((row) => ({
+          bundle_id: group.bundleId,
+          size: row.size,
+          qty: Number(groupTransferDrafts[row.key] || 0),
+        })).filter((row) => row.qty > 0))
+      : []
+    const transferRows = groupTransferEditor.isBundle ? [] : groupTransferEditor.groups.flatMap((group) => group.rows.flatMap((sizeRow) => {
       const requestedQty = Number(groupTransferDrafts[sizeRow.key] || 0)
-      let remainingQty = groupTransferEditor.isBundle
-        ? requestedQty * Math.max(1, Number(group.bundleUnitQty || 1))
-        : requestedQty
+      let remainingQty = requestedQty
 
       return sizeRow.sourceRows.reduce((sourceTransfers, sourceRow) => {
         if (remainingQty <= 0) return sourceTransfers
@@ -2798,7 +2773,7 @@ export default function ProductDirectoryClient({ embedded = false, activeSection
       }, [])
     }))
 
-    if (transferRows.length === 0) {
+    if (transferRows.length === 0 && bundleSelections.length === 0) {
       setActionError('Enter a transfer quantity for at least one size row.')
       return
     }
@@ -2817,25 +2792,28 @@ export default function ProductDirectoryClient({ embedded = false, activeSection
       const actor = await getActorLabel()
       const results = []
 
-      for (const row of transferRows) {
-        const { data, error: transferError } = row.isBundle
-          ? await supabase.rpc('transfer_product_bundle_component_group', {
-              p_product_bundle_component_id: row.bundleComponentId,
-              p_source_type: row.sourceGroup,
-              p_transfer_qty: row.transferQty,
-              p_target_type: groupTransferEditor.targetType,
-              p_actor: actor,
-            })
-          : await supabase.rpc('transfer_pl_packing_item_group', {
-              p_row_id: row.rowId,
-              p_source_type: row.sourceGroup,
-              p_transfer_qty: row.transferQty,
-              p_target_type: groupTransferEditor.targetType,
-              p_actor: actor,
-            })
-
+      if (groupTransferEditor.isBundle) {
+        const { data, error: transferError } = await supabase.rpc('transfer_product_bundle_group', {
+          p_source_type: groupTransferEditor.sourceType,
+          p_target_type: groupTransferEditor.targetType,
+          p_selections: bundleSelections,
+          p_actor: actor,
+        })
         if (transferError) throw transferError
-        results.push(data || {})
+        results.push(...(data?.events || []).map((event) => ({ event })))
+      } else {
+        for (const row of transferRows) {
+          const { data, error: transferError } = await supabase.rpc('transfer_pl_packing_item_group', {
+            p_row_id: row.rowId,
+            p_source_type: row.sourceGroup,
+            p_transfer_qty: row.transferQty,
+            p_target_type: groupTransferEditor.targetType,
+            p_actor: actor,
+          })
+
+          if (transferError) throw transferError
+          results.push(data || {})
+        }
       }
 
       const nextTransferRows = results.map((result) => result.event).filter(Boolean)
@@ -2843,7 +2821,6 @@ export default function ProductDirectoryClient({ embedded = false, activeSection
       setGroupTransferEditor(null)
       setGroupTransferDrafts({})
       clearProductSelection()
-      setGroupTransferRows((currentRows) => [...currentRows, ...nextTransferRows])
       const transferredQty = groupTransferEditor.isBundle
         ? groupTransferEditor.groups.reduce((total, group) => (
             total + group.rows.reduce((groupTotal, row) => (
@@ -3473,6 +3450,10 @@ export default function ProductDirectoryClient({ embedded = false, activeSection
 
     if (normalized.includes('row-level security') && normalized.includes('product_variant_identity_events')) {
       return `${message} Run the latest supabase/product_variant_merge_workflow.sql in Supabase so merge/split audit logs can be saved.`
+    }
+
+    if (normalized.includes('transfer_product_bundle_group')) {
+      return `${message} Run supabase/product_bundle_group_transfer_atomic.sql in Supabase first.`
     }
 
     if (normalized.includes('transfer_pl_packing_item_group') || normalized.includes('transfer_product_bundle_component_group') || normalized.includes('product_group_transfer_events')) {
@@ -4635,31 +4616,33 @@ export default function ProductDirectoryClient({ embedded = false, activeSection
                     >
                       Bundle
                     </button>
-                    <div style={styles.transferActionWrap}>
-                      <button
-                        type="button"
-                        onClick={() => setTransferHistoryOpen(true)}
-                        style={styles.transferHistoryIconButton}
-                        title="View MOB/OI transfer history."
-                        aria-label="View MOB/OI transfer history"
-                      >
-                        <svg viewBox="0 0 24 24" style={styles.transferHistoryIcon} aria-hidden="true">
-                          <path d="M3 12a9 9 0 1 0 3-6.7" />
-                          <path d="M3 4v5h5" />
-                          <path d="M12 7v5l3 2" />
-                        </svg>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={openGroupTransferEditor}
-                        disabled={transferButtonDisabled}
-                        style={transferButtonDisabled ? { ...styles.secondaryBulkButton, ...styles.bulkButtonDisabled } : styles.secondaryBulkButton}
-                        title="Move selected queued quantities to the opposite product group. Stored quantities must be moved from Storage Location."
-                      >
-                        Transfer Group
-                      </button>
-                    </div>
                       </>
+                    ) : null}
+                    {canSelectSkuRows || (canSelectBundleRows && (filters.bundleOnly || selectedBundleDetailItems.length > 0)) ? (
+                      <div style={styles.transferActionWrap}>
+                        <button
+                          type="button"
+                          onClick={() => setTransferHistoryOpen(true)}
+                          style={styles.transferHistoryIconButton}
+                          title="View MOB/OI transfer history."
+                          aria-label="View MOB/OI transfer history"
+                        >
+                          <svg viewBox="0 0 24 24" style={styles.transferHistoryIcon} aria-hidden="true">
+                            <path d="M3 12a9 9 0 1 0 3-6.7" />
+                            <path d="M3 4v5h5" />
+                            <path d="M12 7v5l3 2" />
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={openGroupTransferEditor}
+                          disabled={transferButtonDisabled}
+                          style={transferButtonDisabled ? { ...styles.secondaryBulkButton, ...styles.bulkButtonDisabled } : styles.secondaryBulkButton}
+                          title="Move selected queued quantities to the opposite product group. Stored quantities must be moved from Storage Location."
+                        >
+                          Transfer Group
+                        </button>
+                      </div>
                     ) : null}
                     {canSetUnreleased ? (
                       <button
@@ -5335,7 +5318,7 @@ export default function ProductDirectoryClient({ embedded = false, activeSection
                     <Fragment key={group.key}>
                       <tr>
                         <td colSpan={4} style={styles.transferGroupHeader}>
-                          <span style={styles.transferGroupMeta}>{group.grn}</span>
+                          {groupTransferEditor.isBundle ? null : <span style={styles.transferGroupMeta}>{group.grn}</span>}
                           <span style={styles.transferGroupMeta}>{group.sku}</span>
                           <span style={{ ...styles.transferGroupMeta, ...styles.transferGroupProduct }}>{group.productName}</span>
                         </td>

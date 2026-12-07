@@ -36,6 +36,15 @@ export function formatCurrency(value) {
   }).format(toNumber(value))
 }
 
+function formatUnitPrice(value) {
+  return new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  }).format(toNumber(value))
+}
+
 export function formatDate(value) {
   if (!value) return '-'
   const date = new Date(value)
@@ -393,7 +402,7 @@ export async function createGarmentPurchaseOrderPreviewHtml(bundle) {
             ${item.productionCode ? `<div class="mt-1 text-[7pt] font-semibold tracking-wide text-gray-600">Production Code: ${escapeHtml(item.productionCode)}</div>` : ''}
           </td>
           <td class="py-2 px-1 text-center text-gray-600">${escapeHtml(formatQuantity(item.qty))}</td>
-          <td class="py-2 px-1 text-right text-gray-600">${escapeHtml(formatCurrency(item.price))}</td>
+          <td class="py-2 px-1 text-right text-gray-600">${escapeHtml(formatUnitPrice(item.price))}</td>
           <td class="py-2 px-1 text-right font-medium">${escapeHtml(formatCurrency(item.amount))}</td>
         </tr>`
     )
@@ -490,7 +499,7 @@ export async function createMaterialPurchaseOrderPreviewHtml(bundle) {
             ${item.notes ? `<div class="mt-1 text-[5.6pt] leading-relaxed text-gray-500">${buildMultilineHtml(item.notes)}</div>` : ''}
           </td>
           <td class="py-2 px-1 text-center text-gray-600">${escapeHtml(formatQuantity(item.qty))}</td>
-          <td class="py-2 px-1 text-right text-gray-600">${escapeHtml(formatCurrency(item.price))}</td>
+          <td class="py-2 px-1 text-right text-gray-600">${escapeHtml(formatUnitPrice(item.price))}</td>
           <td class="py-2 px-1 text-right font-medium">${escapeHtml(formatCurrency(item.amount))}</td>
         </tr>`
     )

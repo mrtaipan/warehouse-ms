@@ -549,31 +549,32 @@ export async function submitBirthdayGiftRequest(formData) {
 }
 
 export async function approveLeaveRequest(formData) {
-  const { supabase, isApprover } = await getActorContext()
-
-  if (!isApprover) {
-    throw new Error('Only HRGA approver can update leave requests.')
+  try {
+    const { supabase, isApprover } = await getActorContext()
+    if (!isApprover) return { ok: false, message: 'Only HRGA approvers can update leave requests.' }
+    const requestId = String(formData.get('request_id') || '').trim()
+    const nextStatus = String(formData.get('next_status') || '').trim().toUpperCase()
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId) || !['APPROVED', 'REJECTED'].includes(nextStatus)) {
+      return { ok: false, message: 'Valid request id and status are required.' }
+    }
+    const { data: updated, error } = await supabase.rpc('hrga_set_leave_request_status', {
+      p_request_id: requestId,
+      p_next_status: nextStatus,
+    })
+    if (error) {
+      console.error('HRGA leave approval failed', { code: error.code, message: error.message })
+      return { ok: false, message: ['PGRST202', '42883'].includes(error.code)
+        ? 'Leave approval is not configured in the database. Please contact the administrator.'
+        : error.code === '42501' ? 'Your account does not have permission to approve this request.'
+          : error.code === 'P0001' ? error.message : 'Leave approval failed. Please try again or contact the administrator.' }
+    }
+    if (!updated) return { ok: false, message: 'This leave request has already been processed. Refresh the list.' }
+    refreshHrgaPages()
+    return { ok: true, message: nextStatus === 'APPROVED' ? 'Leave request approved and balance updated.' : 'Leave request rejected.' }
+  } catch (error) {
+    console.error('HRGA leave approval failed', error)
+    return { ok: false, message: 'Unable to process approval. Please check your connection and sign-in status.' }
   }
-
-  const requestId = String(formData.get('request_id') || '').trim()
-  const nextStatus = String(formData.get('next_status') || '').trim().toUpperCase()
-
-  if (!requestId || !['APPROVED', 'REJECTED'].includes(nextStatus)) {
-    throw new Error('Valid request id and status are required.')
-  }
-
-  const { data: updated, error } = await supabase.rpc('hrga_set_leave_request_status', {
-    p_request_id: requestId,
-    p_next_status: nextStatus,
-  })
-  if (error) {
-    throw new Error(error.message)
-  }
-  if (!updated) {
-    throw new Error('This leave request has already been processed.')
-  }
-
-  refreshHrgaPages()
 }
 
 export async function approveBirthdayGiftRequest(formData) {

@@ -7,10 +7,11 @@ import HumanResourcesAutoRefreshClient from './auto-refresh-client'
 import PeopleDirectoryClient from './people-directory-client'
 import PublicHolidayClient from './public-holiday-client'
 import PaymentArrangementClient from './payment-arrangement-client'
-import { approveBirthdayGiftRequest, approveLeaveRequest } from './actions'
+import { approveBirthdayGiftRequest } from './actions'
 import RequestPanelsClient from './request-panels-client.js'
 import ReimbursementPanelClient from './reimbursement-panel-client'
 import styles from '../arkline/arkline.module.css'
+import LeaveApprovalClient from './leave-approval-client'
 
 const inter = Inter({ subsets: ['latin'] })
 
@@ -443,20 +444,7 @@ export default async function HumanResourcesPage() {
                     actions={
                       item.status === 'SUBMITTED' ? (
                         <>
-                          <form action={approveLeaveRequest}>
-                            <input type="hidden" name="request_id" value={item.id} />
-                            <input type="hidden" name="next_status" value="APPROVED" />
-                            <button type="submit" className={styles.primaryButton} style={{ minHeight: '30px', borderRadius: '999px', fontSize: '11px' }}>
-                              Approve
-                            </button>
-                          </form>
-                          <form action={approveLeaveRequest}>
-                            <input type="hidden" name="request_id" value={item.id} />
-                            <input type="hidden" name="next_status" value="REJECTED" />
-                            <button type="submit" className={styles.secondaryButton} style={{ minHeight: '30px', borderRadius: '999px', fontSize: '11px' }}>
-                              Reject
-                            </button>
-                          </form>
+                          <LeaveApprovalClient requestId={item.id} />
                           <StatusPill value={item.status} />
                         </>
                       ) : (
