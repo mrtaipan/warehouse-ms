@@ -1189,6 +1189,7 @@ const EMPTY_STORAGE_ACCESS = {
   tempReturKeeping: false,
   tempReturKeepingEdit: false,
   productLoans: false,
+  productLoansAdd: false,
   productLoansEdit: false,
   packagingSupplier: false,
   rejectStorageView: false,
@@ -1520,15 +1521,17 @@ export default function StorageOverviewPage() {
 
     try {
       if (storageAccessRef.current.arklineStockOnly) {
-        const [{ rackRows, storageRows }, brandData, categoryData] = await Promise.all([
+        const [{ rackRows, storageRows }, brandData, categoryData, arklineProductRows] = await Promise.all([
           fetchArklineCurrentStock(),
           fetchBrandDirectory().catch(() => []),
           fetchCategoryDirectory().catch(() => []),
+          fetchActiveArklineProducts().catch(() => []),
         ])
         setRackLocations(rackRows)
         setStorageEntries(storageRows)
         setBrandRows(brandData)
         setCategoryRows(categoryData)
+        setArklineProducts(arklineProductRows)
         setLoading(false)
         return
       }
@@ -6628,7 +6631,8 @@ export default function StorageOverviewPage() {
             isAdmin={Boolean(storageAccess.isAdmin)}
             userProfilesByEmail={userProfilesByEmail}
             canManage={Boolean(storageAccess.productLoansEdit)}
-            openNewRequestOnMount={initialLoanRequestOpen}
+            canRequest={Boolean(storageAccess.productLoansAdd)}
+            openNewRequestOnMount={initialLoanRequestOpen && Boolean(storageAccess.productLoansAdd)}
             lockedGroup={lockedStorageGroup}
             storageRows={storageRows}
             queueRows={storageQueueRows}

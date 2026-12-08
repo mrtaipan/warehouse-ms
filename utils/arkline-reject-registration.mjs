@@ -3,6 +3,47 @@ export function getEligibleRejectSources(options, qty) {
   return options.filter((option) => option.qty > 0 && (!Number.isInteger(requestedQty) || requestedQty <= 0 || option.qty >= requestedQty))
 }
 
+export function groupShelvingRejectSources(rows) {
+  const locations = new Map()
+  for (const row of rows) {
+    const rackId = row.rack_location_id
+    if (rackId == null) continue
+    const qty = Number(row.qty || 0)
+    const existing = locations.get(rackId)
+    if (existing) {
+      existing.qty += qty
+      if (qty > existing.representativeQty) {
+        existing.id = String(row.id)
+        existing.representativeQty = qty
+      }
+      continue
+    }
+    locations.set(rackId, {
+      id: String(row.id),
+      qty,
+      representativeQty: qty,
+      label: [row.rack_location?.location_id, row.rack_location?.location_code, row.rack_location?.sub_location].filter(Boolean).join(' / '),
+    })
+  }
+  return [...locations.values()].map(({ representativeQty, ...option }) => option)
+}
+
+export function formatRejectStorageSource(value, inventorySource, stockAppliedAt, sourceLocationLabel) {
+  const normalized = String(value || 'QC_REJECT').toUpperCase()
+  if (normalized === 'DELIVERY_REJECT') return 'Delivery Reject'
+  if (normalized === 'LOAN_RE_QC') return 'Peminjaman Re-QC'
+  if (normalized === 'PACKING_REJECT') {
+    if (inventorySource === 'SHELVING') {
+      if (!stockAppliedAt) return 'Shelving (Unregistered)'
+      const location = String(sourceLocationLabel || '').replace(/^SHELVING\s*\/\s*/i, '').trim()
+      return location ? `Shelving (${location.split('/').map((part) => part.trim()).filter(Boolean).join('/')})` : 'Shelving'
+    }
+    if (inventorySource === 'PALLET_RESTOCK') return 'Pallet Restock Reject'
+    return 'Packing Reject'
+  }
+  return 'QC Reject'
+}
+
 export function canRegisterUntrackedShelving(inventorySource, options, isLoading, error) {
   return inventorySource === 'SHELVING' && options.length === 0 && !isLoading && !error
 }

@@ -17,12 +17,13 @@ await db.exec(`
   insert into dir_user_profiles values (auth.uid(), 'admin');
   create table dir_rack_locations (
     id bigint primary key, group_code text, location_type text,
-    location_id text, location_code text, sub_location text, location_name text
+    location_id text, location_code text, sub_location text, location_name text,
+    is_picking_shelf boolean not null default true
   );
   create table warehouse_storage (
     id bigint primary key, rack_location_id bigint references dir_rack_locations(id),
     sku_id text, source_variant_code text, source_pl_packing_item_id bigint,
-    item_name text, size text, qty numeric, notes text,
+    item_name text, size text, qty numeric, notes text, is_active boolean not null default true,
     created_at timestamptz default now(), updated_at timestamptz, updated_by text
   );
   create table warehouse_storage_movements (
@@ -82,6 +83,8 @@ const baseFunction = registrationSql.match(/create or replace function public\.c
 assert.ok(baseFunction)
 await db.exec(baseFunction)
 await db.exec(await sql('arkline_reject_source_workflow.sql'))
+await db.exec(await sql('arkline_reject_unregistered_shelving.sql'))
+await db.exec(await sql('arkline_reject_aggregate_shelving.sql'))
 const guardSql = (await sql('restock_request_owner_edit.sql')).match(/create or replace function public\.restock_request_guard_mutation\([\s\S]*?\n\$\$;/)?.[0]
 assert.ok(guardSql)
 await db.exec(guardSql)
@@ -132,4 +135,30 @@ test('Arkline restock rejects shelving source before changing stock', async () =
   await db.exec(functionSql)
   await assert.rejects(() => db.query("select complete_arkline_restock_request('10000000-0000-0000-0000-000000000002',1,1)"), /only take from a pallet/)
   assert.equal(Number(await scalar('select qty from warehouse_storage where id = 1')), 9)
+})
+
+test('reject deducts aggregate SKU and size at one shelving location across rows', async () => {
+  await db.exec(`
+    insert into dir_rack_locations (id,group_code,location_type,location_id,location_code,sub_location)
+    values (3,'ARKLINE','SHELVING','A5','1','A');
+    insert into warehouse_storage (id,rack_location_id,sku_id,item_name,size,qty)
+    values (10,1,'ARK01HDO049','Hoodie Maroon','L',10),
+           (11,1,'ARK01HDO049','Hoodie Maroon','L',1),
+           (12,1,'ARK01HDO049','Hoodie Maroon','L',1),
+           (13,3,'ARK01HDO049','Hoodie Maroon','L',7);
+  `)
+  await assert.rejects(() => db.query(`select register_arkline_rejection_storage_item(
+    'R-E','ARK01HDO049','Hoodie Maroon','L','20000000-0000-0000-0000-000000000001',13,
+    '2026-10-21',null,'tester@example.com','SHELVING',10,null
+  )`), /less than the reject qty/)
+  assert.equal(Number(await scalar('select sum(qty) from warehouse_storage where id in (10,11,12)')), 12)
+  await db.query(`select register_arkline_rejection_storage_item(
+    'R-F','ARK01HDO049','Hoodie Maroon','L','20000000-0000-0000-0000-000000000001',12,
+    '2026-10-21',null,'tester@example.com','SHELVING',10,null
+  )`)
+  assert.equal(Number(await scalar('select sum(qty) from warehouse_storage where id in (10,11,12)')), 0)
+  assert.equal(Number(await scalar('select qty from warehouse_storage where id = 13')), 7)
+  assert.equal(Number(await scalar("select sum(qty) from warehouse_storage_movements where warehouse_storage_id in (10,11,12) and movement_type='REJECT_OUT'")), 12)
+  assert.equal(Number(await scalar("select count(*) from warehouse_storage_movements where warehouse_storage_id in (10,11,12) and movement_type='REJECT_OUT'")), 3)
+  assert.equal(await scalar("select source_location_label from arkline_qc_rejection_storage_batches where storage_number='R-F'"), 'SHELVING / 9 / 7 / A')
 })

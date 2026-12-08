@@ -364,6 +364,7 @@ async function loadArklineReturnData(supabase) {
     sourceType: batch.source_type || 'QC_REJECT',
     inventorySource: batch.inventory_source || null,
     stockAppliedAt: batch.stock_applied_at || null,
+    sourceLocationLabel: batch.source_location_label || null,
     notes: batch.notes || '',
     createdBy: batch.created_by || '',
     lines: storageLinesByBatch.get(String(batch.id)) || [],

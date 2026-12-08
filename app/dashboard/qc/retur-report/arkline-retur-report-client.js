@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { ClipboardCheck, Eye, Trash2 } from 'lucide-react'
 import { createClient } from '@/utils/supabase/browser'
-import { canRegisterUntrackedShelving, getEligibleRejectSources, getJakartaDayRange, requiresRejectSourceChoice, resolveRejectSource } from '@/utils/arkline-reject-registration.mjs'
+import { canRegisterUntrackedShelving, formatRejectStorageSource, getEligibleRejectSources, getJakartaDayRange, groupShelvingRejectSources, requiresRejectSourceChoice, resolveRejectSource } from '@/utils/arkline-reject-registration.mjs'
 import styles from './retur-report.module.css'
 
 function todayValue() {
@@ -25,19 +25,6 @@ function formatDate(value) {
 
 function formatStatus(value) {
   return String(value || 'SENT').replaceAll('_', ' ')
-}
-
-function formatStorageSourceType(value, inventorySource, stockAppliedAt) {
-  const normalized = String(value || 'QC_REJECT').toUpperCase()
-  if (normalized === 'DELIVERY_REJECT') return 'Delivery Reject'
-  if (normalized === 'LOAN_RE_QC') return 'Peminjaman Re-QC'
-  if (normalized === 'PACKING_REJECT') {
-    if (inventorySource === 'SHELVING' && !stockAppliedAt) return 'Shelving Reject (Unregistered)'
-    if (inventorySource === 'SHELVING') return 'Shelving Reject'
-    if (inventorySource === 'PALLET_RESTOCK') return 'Pallet Restock Reject'
-    return 'Packing Reject'
-  }
-  return 'QC Reject'
 }
 
 function getRegistrationProductLabel(product) {
@@ -686,6 +673,7 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
           sourceType: storage.sourceType || line.sourceType || 'QC_REJECT',
           inventorySource: storage.inventorySource || null,
           stockAppliedAt: storage.stockAppliedAt || null,
+          sourceLocationLabel: storage.sourceLocationLabel || null,
         }
         current.lines.push({
           ...enrichedLine,
@@ -963,22 +951,24 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
       try {
         let options
         if (source === 'SHELVING') {
-          const { data, error: sourceError } = await supabase
-            .from('warehouse_storage')
-            .select('id,sku_id,size,qty,rack_location:dir_rack_locations!inner(location_type,location_id,location_code,sub_location,group_code,is_picking_shelf)')
-            .eq('rack_location.group_code', 'ARKLINE')
-            .eq('rack_location.location_type', 'SHELVING')
-            .eq('rack_location.is_picking_shelf', true)
-            .or(`sku_id.ilike.${sku}%,source_variant_code.ilike.${sku}%`)
-            .eq('size', size)
-            .order('qty', { ascending: false })
-            .limit(50)
-          if (sourceError) throw sourceError
-          options = (data || []).map((row) => ({
-            id: String(row.id),
-            qty: Number(row.qty || 0),
-            label: [row.rack_location?.location_id, row.rack_location?.location_code, row.rack_location?.sub_location].filter(Boolean).join(' / '),
-          }))
+          const rows = []
+          for (let offset = 0; ; offset += 1000) {
+            const { data, error: sourceError } = await supabase
+              .from('warehouse_storage')
+              .select('id,rack_location_id,qty,rack_location:dir_rack_locations!inner(location_type,location_id,location_code,sub_location,group_code,is_picking_shelf)')
+              .eq('is_active', true)
+              .eq('rack_location.group_code', 'ARKLINE')
+              .eq('rack_location.location_type', 'SHELVING')
+              .eq('rack_location.is_picking_shelf', true)
+              .or(`sku_id.ilike.${sku}%,source_variant_code.ilike.${sku}%`)
+              .eq('size', size)
+              .order('id')
+              .range(offset, offset + 999)
+            if (sourceError) throw sourceError
+            rows.push(...(data || []))
+            if (!data || data.length < 1000) break
+          }
+          options = groupShelvingRejectSources(rows)
         } else {
           const dayRange = getJakartaDayRange(registrationDraft.storageDate)
           if (!dayRange) throw new Error('Choose a valid Storage Date first.')
@@ -1657,34 +1647,34 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
 
         <div className={styles.filterGrid}>
           <div className={styles.field}>
-            <label htmlFor="return-repairability-filter">Repairability</label>
+            <label htmlFor="return-po-filter">PO</label>
             <select
-              id="return-repairability-filter"
+              id="return-po-filter"
               className={styles.input}
-              value={repairabilityFilter}
+              value={poFilter}
               onChange={(event) => {
-                setRepairabilityFilter(event.target.value)
+                setPoFilter(event.target.value)
+                setProductFilter('')
                 setSelectedIds([])
               }}
             >
-              <option value="all">All reject types</option>
-              <option value="repairable">Repairable</option>
-              <option value="non_repairable">Non-repairable</option>
+              <option value="">All PO</option>
+              {poOptions.map((po) => <option key={po} value={po}>{po === '__NO_PO__' ? 'No PO' : po}</option>)}
             </select>
           </div>
           <div className={styles.field}>
-            <label htmlFor="return-reject-reason-filter">Reject Reason</label>
+            <label htmlFor="return-product-filter">Product</label>
             <select
-              id="return-reject-reason-filter"
+              id="return-product-filter"
               className={styles.input}
-              value={rejectReasonFilter}
+              value={productFilter}
               onChange={(event) => {
-                setRejectReasonFilter(event.target.value)
+                setProductFilter(event.target.value)
                 setSelectedIds([])
               }}
             >
-              <option value="">All reject reasons</option>
-              {rejectReasonOptions.map((reason) => <option key={reason.id} value={reason.id}>{reason.name}</option>)}
+              <option value="">All products</option>
+              {productOptions.map((product) => <option key={product} value={product}>{product}</option>)}
             </select>
           </div>
           <div className={styles.field}>
@@ -1718,6 +1708,37 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
             </select>
           </div>
           <div className={styles.field}>
+            <label htmlFor="return-repairability-filter">Repairability</label>
+            <select
+              id="return-repairability-filter"
+              className={styles.input}
+              value={repairabilityFilter}
+              onChange={(event) => {
+                setRepairabilityFilter(event.target.value)
+                setSelectedIds([])
+              }}
+            >
+              <option value="all">All reject types</option>
+              <option value="repairable">Repairable</option>
+              <option value="non_repairable">Non-repairable</option>
+            </select>
+          </div>
+          <div className={styles.field}>
+            <label htmlFor="return-reject-reason-filter">Reject Reason</label>
+            <select
+              id="return-reject-reason-filter"
+              className={styles.input}
+              value={rejectReasonFilter}
+              onChange={(event) => {
+                setRejectReasonFilter(event.target.value)
+                setSelectedIds([])
+              }}
+            >
+              <option value="">All reject reasons</option>
+              {rejectReasonOptions.map((reason) => <option key={reason.id} value={reason.id}>{reason.name}</option>)}
+            </select>
+          </div>
+          <div className={styles.field}>
             <label htmlFor="return-qc-cycle-filter">QC Cycle</label>
             <select
               id="return-qc-cycle-filter"
@@ -1730,37 +1751,6 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
             >
               <option value="">All QC cycles</option>
               {qcCycleOptions.map((cycle) => <option key={cycle.id} value={cycle.id}>{cycle.label}</option>)}
-            </select>
-          </div>
-          <div className={styles.field}>
-            <label htmlFor="return-po-filter">PO</label>
-            <select
-              id="return-po-filter"
-              className={styles.input}
-              value={poFilter}
-              onChange={(event) => {
-                setPoFilter(event.target.value)
-                setProductFilter('')
-                setSelectedIds([])
-              }}
-            >
-              <option value="">All PO</option>
-              {poOptions.map((po) => <option key={po} value={po}>{po === '__NO_PO__' ? 'No PO' : po}</option>)}
-            </select>
-          </div>
-          <div className={styles.field}>
-            <label htmlFor="return-product-filter">Product</label>
-            <select
-              id="return-product-filter"
-              className={styles.input}
-              value={productFilter}
-              onChange={(event) => {
-                setProductFilter(event.target.value)
-                setSelectedIds([])
-              }}
-            >
-              <option value="">All products</option>
-              {productOptions.map((product) => <option key={product} value={product}>{product}</option>)}
             </select>
           </div>
         </div>
@@ -2298,7 +2288,7 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
                                                                   {displayDetails.map((detail) => (
                                                                     <tr key={detail.rowKey}>
                                                                       <td>{detail.poLabel}</td>
-                                                                      <td>{formatStorageSourceType(detail.sourceType, detail.inventorySource, detail.stockAppliedAt)}</td>
+                                                                      <td>{formatRejectStorageSource(detail.sourceType, detail.inventorySource, detail.stockAppliedAt, detail.sourceLocationLabel)}</td>
                                                                       <td>{detail.grade || '-'}</td>
                                                                       <td>{detail.reasonName}</td>
                                                                       <td className={styles.centerNumberCell}>{detail.qty}</td>

@@ -106,11 +106,11 @@ function getRestockActions(storageAccess, shortcutVisibility) {
     })
   }
 
-  if (storageAccess.productLoans && shortcutVisibility.has(DASHBOARD_SHORTCUT_CODES.productLoanRequest)) {
+  if (storageAccess.productLoansAdd && shortcutVisibility.has(DASHBOARD_SHORTCUT_CODES.productLoanRequest)) {
     actions.push({
-      href: '/dashboard/storage/overview?mode=loans&action=new-loan',
+      href: '/dashboard/product-loan-request',
       label: 'Product Loan Request',
-      text: 'Request a product loan from Storage.',
+      text: 'Open a new product loan request.',
       tone: 'secondary',
     })
   }

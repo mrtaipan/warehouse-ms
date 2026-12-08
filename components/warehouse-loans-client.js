@@ -1,6 +1,7 @@
 'use client'
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { createPortal } from 'react-dom'
 import { createClient } from '@/utils/supabase/browser'
 import { stockSizesMatch } from '@/app/dashboard/storage/stock-sizes'
@@ -56,7 +57,8 @@ async function loadLoanEvents(loanIds) {
   }
 }
 
-export default function WarehouseLoansClient({ currentUserId, canManage, isAdmin = false, userProfilesByEmail = {}, lockedGroup = '', storageRows = [], queueRows = [], locations = [], arklineProducts = [], onStockChanged, openNewRequestOnMount = false }) {
+export default function WarehouseLoansClient({ currentUserId, canManage, canRequest = false, isAdmin = false, userProfilesByEmail = {}, lockedGroup = '', storageRows = [], queueRows = [], locations = [], arklineProducts = [], onStockChanged, openNewRequestOnMount = false, requestOnly = false }) {
+  const router = useRouter()
   const [cases, setCases] = useState([])
   const [events, setEvents] = useState([])
   const [loading, setLoading] = useState(true)
@@ -68,7 +70,8 @@ export default function WarehouseLoansClient({ currentUserId, canManage, isAdmin
   const [borrowerFilter, setBorrowerFilter] = useState('')
   const [page, setPage] = useState(1)
   const [activeCaseId, setActiveCaseId] = useState('')
-  const [showRequestModal, setShowRequestModal] = useState(Boolean(openNewRequestOnMount))
+  const [showRequestModal, setShowRequestModal] = useState(Boolean((openNewRequestOnMount || requestOnly) && canRequest))
+  const [showSubmitConfirmation, setShowSubmitConfirmation] = useState(false)
   const [requestMode, setRequestMode] = useState('new')
   const [existingLoanId, setExistingLoanId] = useState('')
   const [eligibleLoans, setEligibleLoans] = useState([])
@@ -108,7 +111,7 @@ export default function WarehouseLoansClient({ currentUserId, canManage, isAdmin
     setLoading(false)
   }, [])
 
-  useEffect(() => { void reload() }, [reload])
+  useEffect(() => { if (!requestOnly) void reload() }, [reload, requestOnly])
   useEffect(() => {
     if (!openNewRequestOnMount) return
     const url = new URL(window.location.href)
@@ -139,8 +142,12 @@ export default function WarehouseLoansClient({ currentUserId, canManage, isAdmin
       if (lockedGroup) query = query.eq('group_code', lockedGroup)
       const { data, error: loadError } = await query
       if (disposed) return
-      setEligibleLoans(data || [])
-      setEligibleLoansError(loadError?.message || '')
+      const loanRows = data || []
+      setEligibleLoans(loanRows)
+      const eventResult = loadError ? { data: [], error: null } : await loadLoanEvents(loanRows.map((row) => row.id))
+      if (disposed) return
+      setEvents(eventResult.data || [])
+      setEligibleLoansError(loadError?.message || eventResult.error?.message || '')
       setEligibleLoansLoading(false)
     }
     void loadEligibleLoans()
@@ -169,6 +176,7 @@ export default function WarehouseLoansClient({ currentUserId, canManage, isAdmin
     })
     return result
   }, [events])
+  const existingLoanItems = existingLoan ? requestsByLoan.get(existingLoan.id) || [] : []
   const visibleCases = cases.filter((row) => {
     if (lockedGroup && row.group_code !== lockedGroup) return false
     if (groupFilter && row.group_code !== groupFilter) return false
@@ -214,6 +222,11 @@ export default function WarehouseLoansClient({ currentUserId, canManage, isAdmin
 
   function closeRequestModal() {
     if (busy) return
+    setShowSubmitConfirmation(false)
+    if (requestOnly) {
+      router.push('/dashboard')
+      return
+    }
     setShowRequestModal(false)
     resetRequestDraft()
   }
@@ -254,10 +267,12 @@ export default function WarehouseLoansClient({ currentUserId, canManage, isAdmin
   }
 
   async function createCase() {
+    if (!canRequest) return
     if (busy) return
     if (!draftItems.length) { setFormError('Add at least one product.'); return }
     if (requestMode === 'existing' && !existingLoan) { setFormError('Choose an existing loan number.'); return }
     if (requestMode === 'new' && !purpose) { setFormError('Choose a purpose.'); return }
+    if (requestMode === 'new' && purpose === '__new__' && !newPurposeName.trim()) { setFormError('Enter the new purpose name.'); return }
     setBusy(true)
     setFormError('')
     setSuccess('')
@@ -293,11 +308,12 @@ export default function WarehouseLoansClient({ currentUserId, canManage, isAdmin
         if (createError) throw createError
         loanId = data
       }
-      await reload()
+      if (!requestOnly) await reload()
       setActiveCaseId(loanId)
       setSearch('')
       setPage(1)
       setShowRequestModal(false)
+      setShowSubmitConfirmation(false)
       resetRequestDraft()
       setSuccess(requestMode === 'existing' ? 'Items added to the loan.' : 'Loan request created.')
     } catch (createError) {
@@ -305,6 +321,16 @@ export default function WarehouseLoansClient({ currentUserId, canManage, isAdmin
     } finally {
       setBusy(false)
     }
+  }
+
+  function reviewLoanRequest(event) {
+    event.preventDefault()
+    if (!draftItems.length) { setFormError('Add at least one product.'); return }
+    if (requestMode === 'existing' && !existingLoan) { setFormError('Choose an existing loan number.'); return }
+    if (requestMode === 'new' && !purpose) { setFormError('Choose a purpose.'); return }
+    if (requestMode === 'new' && purpose === '__new__' && !newPurposeName.trim()) { setFormError('Enter the new purpose name.'); return }
+    setFormError('')
+    setShowSubmitConfirmation(true)
   }
 
   async function deleteCase(loan) {
@@ -375,7 +401,9 @@ export default function WarehouseLoansClient({ currentUserId, canManage, isAdmin
     popup.document.close()
   }
 
-  return <section className={styles.shell}>
+  return <>
+    {requestOnly && success ? <div className={styles.requestOnlySuccess} role="status"><strong>{success}</strong><button type="button" className={styles.secondary} onClick={() => router.push('/dashboard')}>Back to Dashboard</button></div> : null}
+    {!requestOnly ? <section className={styles.shell}>
     <div className={styles.heading}>
       <div className={styles.titleGroup}><h2>Product Loans</h2>{success ? <span className={styles.inlineSuccess} role="status">{success}</span> : null}</div>
     </div>
@@ -386,7 +414,7 @@ export default function WarehouseLoansClient({ currentUserId, canManage, isAdmin
       <select aria-label="Filter borrower" value={borrowerFilter} onChange={(event) => { setBorrowerFilter(event.target.value); setPage(1) }}><option value="">All borrowers</option>{borrowerOptions.map(([id, name]) => <option key={id} value={id}>{shortName(name)}</option>)}</select>
       <div className={styles.toolbarActions}>
         <button type="button" className={styles.iconButton} onClick={reload} disabled={loading || busy} title="Refresh loans" aria-label="Refresh loans"><svg viewBox="0 0 24 24" className={styles.toolbarIcon} aria-hidden="true"><path d="M3 12a9 9 0 0 1 15.4-6.4L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-15.4 6.4L3 16" /><path d="M3 21v-5h5" /></svg></button>
-        <button type="button" className={styles.primary} disabled={busy} onClick={() => { resetRequestDraft(); setShowRequestModal(true) }}>+ New Loan</button>
+        {canRequest ? <button type="button" className={styles.primary} disabled={busy} onClick={() => { resetRequestDraft(); setShowRequestModal(true) }}>+ New Loan</button> : null}
       </div>
     </div>
     <div className={styles.tableScroll}>
@@ -506,19 +534,20 @@ export default function WarehouseLoansClient({ currentUserId, canManage, isAdmin
       <span>Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, visibleCases.length)} of {visibleCases.length}</span>
       <div><button type="button" className={styles.secondary} disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>Previous</button><span>Page {currentPage} of {totalPages}</span><button type="button" className={styles.secondary} disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)}>Next</button></div>
     </div> : null}
+    </section> : null}
     {showStatusGuide && typeof document !== 'undefined' ? createPortal(<div className={styles.modalBackdrop} onMouseDown={(event) => { if (event.target === event.currentTarget) setShowStatusGuide(false) }}>
       <div className={`${styles.modal} ${styles.statusGuideDialog}`} role="dialog" aria-modal="true" aria-labelledby="loan-status-guide-title">
         <div className={styles.modalHeader}><h3 id="loan-status-guide-title">Status Product Loans</h3><button ref={statusGuideCloseRef} type="button" className={styles.modalClose} onClick={() => setShowStatusGuide(false)} aria-label="Tutup penjelasan status" title="Tutup">×</button></div>
         <div className={styles.statusGuideBody}>{LOAN_STATUS_GUIDE.map(([status, description]) => <div className={styles.statusGuideRow} key={status}><span className={styles.status} data-status={status}>{status.replaceAll('_', ' ')}</span><p>{description}</p></div>)}</div>
       </div>
     </div>, document.body) : null}
-    {showRequestModal && typeof document !== 'undefined' ? createPortal(<div className={styles.modalBackdrop} onMouseDown={(event) => { if (event.target === event.currentTarget) closeRequestModal() }}>
+    {showRequestModal && canRequest && typeof document !== 'undefined' ? createPortal(<div className={styles.modalBackdrop} onMouseDown={(event) => { if (event.target === event.currentTarget) closeRequestModal() }}>
       <div className={styles.modal} role="dialog" aria-modal="true" aria-labelledby="new-loan-title" onKeyDown={(event) => { if (event.key === 'Escape') closeRequestModal() }}>
         <div className={styles.modalHeader}><h3 id="new-loan-title">{requestMode === 'existing' ? 'Add Items to Loan' : 'New Loan Request'}</h3><button type="button" className={styles.modalClose} onClick={closeRequestModal} disabled={busy} aria-label="Close loan form" title="Close">×</button></div>
-        <form className={styles.request} onSubmit={(event) => { event.preventDefault(); void createCase() }}>
+        <form className={styles.request} onSubmit={reviewLoanRequest}>
           <div className={styles.modalBody}>
             <div className={styles.requestModeToggle} role="group" aria-label="Loan request mode">{[['new', 'New Loan'], ['existing', 'Add to Existing Loan']].map(([mode, label]) => <button type="button" key={mode} data-active={requestMode === mode} aria-pressed={requestMode === mode} onClick={() => changeRequestMode(mode)} disabled={busy}>{label}</button>)}</div>
-            {requestMode === 'new' ? <div className={styles.row}><label>Group<select value={group} onChange={(event) => { setGroup(event.target.value); setDraftItems([]); setDraft({ sku: '', name: '', size: '', qty: '' }); setArklineQuery('') }} disabled={Boolean(lockedGroup)}>{(lockedGroup ? [lockedGroup] : GROUPS).map((value) => <option key={value}>{value}</option>)}</select></label><label>Purpose{purpose === '__new__' ? <span className={styles.inlineInput}><input value={newPurposeName} onChange={(event) => setNewPurposeName(event.target.value)} placeholder="New purpose" maxLength={80} required autoFocus /><button type="button" onClick={() => { setPurpose(''); setNewPurposeName('') }} aria-label="Cancel new purpose" title="Cancel new purpose">×</button></span> : <select value={purpose} onChange={(event) => { setPurpose(event.target.value); setFormError('') }} required><option value="">Select purpose</option>{purposeOptions.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}<option value="__new__">Add new purpose</option></select>}</label></div> : <><label>Loan Number<select value={existingLoanId} onChange={(event) => { const loan = eligibleLoans.find((row) => row.id === event.target.value); setExistingLoanId(event.target.value); setGroup(loan?.group_code || lockedGroup || 'MOB'); setDraft({ sku: '', name: '', size: '', qty: '' }); setDraftItems([]); setArklineQuery(''); setFormError('') }} required disabled={eligibleLoansLoading}><option value="">{eligibleLoansLoading ? 'Loading loans...' : 'Select loan number'}</option>{eligibleLoans.map((loan) => <option key={loan.id} value={loan.id}>{loan.loan_number || loan.id.slice(0, 8)} · {loan.group_code} · {loan.purpose}{isAdmin ? ` · ${shortName(userProfilesByEmail[String(loan.requester_email || '').toLowerCase()] || String(loan.requester_email || '').split('@')[0])}` : ''}</option>)}</select></label>{existingLoan ? <div className={styles.existingLoanMeta}><span>Group: <strong>{existingLoan.group_code}</strong></span><span>Purpose: <strong>{existingLoan.purpose}</strong></span></div> : null}{!eligibleLoansLoading && !eligibleLoansError && !eligibleLoans.length ? <p className={styles.emptyLoanHint}>No Requested loans available to add items to.</p> : null}{eligibleLoansError ? <p className={styles.error} role="alert">{eligibleLoansError}</p> : null}</>}
+            {requestMode === 'new' ? <div className={styles.row}><label>Group<select value={group} onChange={(event) => { setGroup(event.target.value); setDraftItems([]); setDraft({ sku: '', name: '', size: '', qty: '' }); setArklineQuery('') }} disabled={Boolean(lockedGroup)}>{(lockedGroup ? [lockedGroup] : GROUPS).map((value) => <option key={value}>{value}</option>)}</select></label><label>Purpose{purpose === '__new__' ? <span className={styles.inlineInput}><input value={newPurposeName} onChange={(event) => setNewPurposeName(event.target.value)} placeholder="New purpose" maxLength={80} required autoFocus /><button type="button" onClick={() => { setPurpose(''); setNewPurposeName('') }} aria-label="Cancel new purpose" title="Cancel new purpose">×</button></span> : <select value={purpose} onChange={(event) => { setPurpose(event.target.value); setFormError('') }} required><option value="">Select purpose</option>{purposeOptions.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}<option value="__new__">Add new purpose</option></select>}</label></div> : <><label>Loan Number<select value={existingLoanId} onChange={(event) => { const loan = eligibleLoans.find((row) => row.id === event.target.value); setExistingLoanId(event.target.value); setGroup(loan?.group_code || lockedGroup || 'MOB'); setDraft({ sku: '', name: '', size: '', qty: '' }); setDraftItems([]); setArklineQuery(''); setFormError('') }} required disabled={eligibleLoansLoading}><option value="">{eligibleLoansLoading ? 'Loading loans...' : 'Select loan number'}</option>{eligibleLoans.map((loan) => <option key={loan.id} value={loan.id}>{loan.loan_number || loan.id.slice(0, 8)} · {loan.group_code} · {loan.purpose}{isAdmin ? ` · ${shortName(userProfilesByEmail[String(loan.requester_email || '').toLowerCase()] || String(loan.requester_email || '').split('@')[0])}` : ''}</option>)}</select></label>{existingLoan ? <><div className={styles.existingLoanMeta}><span>Group: <strong>{existingLoan.group_code}</strong></span><span>Purpose: <strong>{existingLoan.purpose}</strong></span></div><div className={styles.existingLoanItems}><strong>Items already requested</strong>{existingLoanItems.length ? existingLoanItems.map((item) => <div key={item.id}><span>{item.item_name}<small>{item.sku_id} · {item.size || 'No size'}</small></span><b>{qty(item.qty)} qty</b></div>) : <p>No items found for this loan request.</p>}</div></> : null}{!eligibleLoansLoading && !eligibleLoansError && !eligibleLoans.length ? <p className={styles.emptyLoanHint}>No Requested loans available to add items to.</p> : null}{eligibleLoansError ? <p className={styles.error} role="alert">{eligibleLoansError}</p> : null}</>}
             {requestMode === 'new' ? <label>Special Notes (optional)<textarea value={requestNote} onChange={(event) => setRequestNote(event.target.value)} maxLength={2000} rows={3} placeholder="Add details for the stockkeeping team" /></label> : existingLoan?.request_note ? <p className={styles.existingLoanNote}><strong>Special Notes</strong><span>{existingLoan.request_note}</span></p> : null}
             {requestMode === 'new' && purposeLoadError ? <p className={styles.error} role="alert">Unable to load purposes: {purposeLoadError}</p> : null}
             {requestMode === 'new' || existingLoan ? <>
@@ -528,11 +557,18 @@ export default function WarehouseLoansClient({ currentUserId, canManage, isAdmin
             {draftItems.length ? <div className={styles.draftSection}><div className={styles.draftHeading}><h4>Items to Borrow</h4><span>{draftTotalQty} qty · {draftModelCount} model{draftModelCount === 1 ? '' : 's'}</span></div><ul className={styles.draftList}>{draftItems.map((item, index) => <li key={`${item.sku}-${index}`}><span><strong>{item.name}</strong><small>{item.sku} · {item.size || '-'} · {item.qty} qty</small></span><button type="button" onClick={() => setDraftItems((current) => current.filter((_, itemIndex) => itemIndex !== index))} aria-label={`Remove ${item.name}`} title="Remove item">×</button></li>)}</ul></div> : null}
             {formError ? <p className={styles.error} role="alert">{formError}</p> : null}
           </div>
-          <div className={styles.modalFooter}><button type="button" className={styles.secondary} onClick={closeRequestModal} disabled={busy}>Cancel</button><button type="submit" className={styles.primary} disabled={busy || !draftItems.length || (requestMode === 'existing' && !existingLoan)}>{busy ? 'Submitting...' : requestMode === 'existing' ? 'Add to Loan' : 'Submit Loan'}</button></div>
+          <div className={styles.modalFooter}><button type="button" className={styles.secondary} onClick={closeRequestModal} disabled={busy}>Cancel</button><button type="submit" className={styles.primary} disabled={busy || !draftItems.length || (requestMode === 'existing' && !existingLoan)}>{requestMode === 'existing' ? 'Review Items' : 'Review Request'}</button></div>
         </form>
       </div>
     </div>, document.body) : null}
-  </section>
+    {showSubmitConfirmation && typeof document !== 'undefined' ? createPortal(<div className={`${styles.modalBackdrop} ${styles.confirmationBackdrop}`}>
+      <div className={`${styles.modal} ${styles.confirmationDialog}`} role="alertdialog" aria-modal="true" aria-labelledby="loan-submit-confirmation-title" aria-describedby="loan-submit-confirmation-copy" onKeyDown={(event) => { if (event.key === 'Escape') setShowSubmitConfirmation(false) }}>
+        <div className={styles.modalHeader}><h3 id="loan-submit-confirmation-title">Konfirmasi Loan Request</h3></div>
+        <div className={styles.confirmationBody}><p id="loan-submit-confirmation-copy">Apakah semua barang yang ingin dipinjam sudah dimasukkan?</p><small>Jika belum, pilih “Belum, tambah barang” untuk kembali ke form.</small><span>{draftItems.length} item · {draftTotalQty} qty</span></div>
+        <div className={styles.modalFooter}><button type="button" className={styles.secondary} onClick={() => setShowSubmitConfirmation(false)} disabled={busy}>Belum, tambah barang</button><button type="button" className={styles.primary} onClick={() => { setShowSubmitConfirmation(false); void createCase() }} disabled={busy}>{busy ? 'Submitting...' : 'Ya, lanjutkan'}</button></div>
+      </div>
+    </div>, document.body) : null}
+  </>
 }
 
 export function WarehouseLoanQueueReturns({ locations = [], lockedGroup = '', canManage = false, onStockChanged }) {

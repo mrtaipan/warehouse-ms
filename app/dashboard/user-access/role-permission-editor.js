@@ -81,16 +81,17 @@ export default function RolePermissionEditor({ roleOptions, permissionCatalog, r
       const next = new Set(current[role] || [])
       const prefix = code.replace(/\.[^.]+$/, '')
       const independent = ['inbound.receiving', 'inbound.unload'].includes(prefix)
+      const independentAction = independent || (prefix === 'storage.location.product_loans' && actionKey === 'add')
       if (checked) {
         next.add(code)
-        if (['add', 'edit', 'delete', 'print', 'export', 'submit', 'assign'].includes(actionKey) && !independent) next.add(`${prefix}.view`)
+        if (['add', 'edit', 'delete', 'print', 'export', 'submit', 'assign'].includes(actionKey) && !independentAction) next.add(`${prefix}.view`)
         if (code.startsWith('delivery_report.') && code !== 'delivery_report.view') {
           next.add('delivery_report.view')
           if (code.startsWith('delivery_report.summary.')) next.add('delivery_report.summary.view')
         }
       } else {
         next.delete(code)
-        if (actionKey === 'view' && !independent) for (const existing of next) if (existing.startsWith(`${prefix}.`)) next.delete(existing)
+        if (actionKey === 'view' && !independentAction) for (const existing of next) if (existing.startsWith(`${prefix}.`) && !(prefix === 'storage.location.product_loans' && existing === `${prefix}.add`)) next.delete(existing)
       }
       return { ...current, [role]: next }
     })

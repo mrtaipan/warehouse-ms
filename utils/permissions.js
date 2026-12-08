@@ -53,7 +53,7 @@ export const DASHBOARD_SHORTCUT_REQUIRED_PERMISSIONS = {
   [DASHBOARD_SHORTCUT_CODES.search]: ['storage.location.current_stock.view'],
   [DASHBOARD_SHORTCUT_CODES.restockRequest]: ['storage.restock_submit.view', 'storage.restock_submit.add'],
   [DASHBOARD_SHORTCUT_CODES.stockReplenishment]: ['storage.restock_picker.view', 'storage.restock_picker.edit'],
-  [DASHBOARD_SHORTCUT_CODES.productLoanRequest]: ['storage.location.product_loans.view', 'storage.location.product_loans.edit'],
+  [DASHBOARD_SHORTCUT_CODES.productLoanRequest]: ['storage.location.product_loans.add'],
   [DASHBOARD_SHORTCUT_CODES.penaltyPoints]: ['hrga.penalty_points.view'],
   [DASHBOARD_SHORTCUT_CODES.deliveryReport]: ['delivery_report.view'],
   [DASHBOARD_SHORTCUT_CODES.operationsCalendar]: ['dashboard.operations_calendar.view'],
@@ -166,7 +166,7 @@ const BASE_PERMISSION_GROUPS = [
       { key: 'location.queue_area.shelving_queue', label: 'Shelving Queue', codePrefix: 'storage.location.queue_area.shelving_queue', description: 'Lihat dan proses item pada shelving queue.', actions: ['view', 'edit'] },
       { key: 'location.temp_area.temp_sales', label: 'Temp. Sales Area', codePrefix: 'storage.location.temp_area.temp_sales', description: 'Lihat dan kelola item pada temporary sales area.', actions: ['view', 'edit'] },
       { key: 'location.temp_area.temp_retur_keeping', label: 'Temp. Retur Keeping', codePrefix: 'storage.location.temp_area.temp_retur_keeping', description: 'Lihat dan kelola item pada temporary retur keeping.', actions: ['view', 'edit'] },
-      { key: 'location.product_loans', label: 'Product Loans', codePrefix: 'storage.location.product_loans', description: 'Lihat dan kelola peminjaman produk.', actions: ['view', 'edit'] },
+      { key: 'location.product_loans', label: 'Product Loans', codePrefix: 'storage.location.product_loans', description: 'Lihat, buat request, dan kelola peminjaman produk.', actions: ['view', 'add', 'edit'] },
       { key: 'location.packaging_supplier', label: 'Packaging Supplier', codePrefix: 'storage.location.packaging_supplier', description: 'Lihat daftar dan informasi packaging supplier.', actions: ['view'] },
       { key: 'location.reject_storage', label: 'Reject Storage', codePrefix: 'storage.location.reject_storage', description: 'Lihat, kelola, dan cetak data reject storage.', actions: ['view', 'add', 'edit', 'print'] },
       { key: 'shelving_upload', label: 'Shelving Upload', description: 'Upload CSV penjualan harian untuk mengurangi stok shelving secara massal.', actions: ['view', 'add', 'edit'] },
@@ -244,8 +244,6 @@ const STORAGE_ACCESS_CODES = [
   'storage.location.temp_area.temp_sales.edit',
   'storage.location.temp_area.temp_retur_keeping.view',
   'storage.location.temp_area.temp_retur_keeping.edit',
-  'storage.location.product_loans.view',
-  'storage.location.product_loans.edit',
   'storage.location.packaging_supplier.view',
   'storage.location.reject_storage.view',
   'storage.location.reject_storage.add',
@@ -800,7 +798,8 @@ export function expandImpliedPermissions(permissions = []) {
 
     if (
       ['add', 'edit', 'delete', 'print', 'export', 'submit', 'assign'].includes(action) &&
-      !INDEPENDENT_ACTION_PREFIXES.has(prefix)
+      !INDEPENDENT_ACTION_PREFIXES.has(prefix) &&
+      !(prefix === 'storage.location.product_loans' && action === 'add')
     ) {
       expanded.add(`${prefix}.view`)
     }
@@ -1147,6 +1146,7 @@ export function getStorageFeatureAccess(role, permissions = [], isAdmin = false)
       tempReturKeeping: true,
       tempReturKeepingEdit: true,
       productLoans: true,
+      productLoansAdd: true,
       productLoansEdit: true,
       packagingSupplier: true,
       rejectStorageView: true,
@@ -1184,13 +1184,14 @@ export function getStorageFeatureAccess(role, permissions = [], isAdmin = false)
   const tempReturKeeping = hasPermission(permissions, 'storage.location.temp_area.temp_retur_keeping.view', isAdmin)
   const tempReturKeepingEdit = hasPermission(permissions, 'storage.location.temp_area.temp_retur_keeping.edit', isAdmin)
   const productLoans = hasPermission(permissions, 'storage.location.product_loans.view', isAdmin)
+  const productLoansAdd = hasPermission(permissions, 'storage.location.product_loans.add', isAdmin)
   const productLoansEdit = hasPermission(permissions, 'storage.location.product_loans.edit', isAdmin)
   const packagingSupplier = hasPermission(permissions, 'storage.location.packaging_supplier.view', isAdmin)
   const rejectStorageView = hasPermission(permissions, 'storage.location.reject_storage.view', isAdmin)
   const rejectStorageAdd = hasPermission(permissions, 'storage.location.reject_storage.add', isAdmin)
   const rejectStorageEdit = hasPermission(permissions, 'storage.location.reject_storage.edit', isAdmin)
   const rejectStoragePrint = hasPermission(permissions, 'storage.location.reject_storage.print', isAdmin)
-  const location = currentStock || storageQueue || shelvingQueue || tempSales || tempReturKeeping || productLoans || packagingSupplier || rejectStorageView
+  const location = currentStock || storageQueue || shelvingQueue || tempSales || tempReturKeeping || packagingSupplier || rejectStorageView
   const queue = storageQueue || shelvingQueue || tempSales || tempReturKeeping
   const queueEdit = storageQueueEdit || shelvingQueueEdit || tempSalesEdit || tempReturKeepingEdit
   const pickHistory = hasPermission(permissions, 'storage.history.pick_history.view', isAdmin)
@@ -1241,6 +1242,7 @@ export function getStorageFeatureAccess(role, permissions = [], isAdmin = false)
     shelvingUploadEdit,
     currentStock,
     productLoans,
+    productLoansAdd,
     productLoansEdit,
     packagingSupplier,
     rejectStorageView,
@@ -1278,7 +1280,7 @@ export function getDashboardShortcutAccessCodes(role, permissions = [], isAdmin 
   }
   if (storageAccess.restockSubmit) available.add(DASHBOARD_SHORTCUT_CODES.restockRequest)
   if (storageAccess.restockPicker) available.add(DASHBOARD_SHORTCUT_CODES.stockReplenishment)
-  if (storageAccess.productLoans) available.add(DASHBOARD_SHORTCUT_CODES.productLoanRequest)
+  if (storageAccess.productLoansAdd) available.add(DASHBOARD_SHORTCUT_CODES.productLoanRequest)
   if (hasPermission(permissions, 'hrga.penalty_points.view')) available.add(DASHBOARD_SHORTCUT_CODES.penaltyPoints)
   if (hasPermission(permissions, 'delivery_report.view')) available.add(DASHBOARD_SHORTCUT_CODES.deliveryReport)
   if (canAccessOperationsCalendar(role, permissions)) available.add(DASHBOARD_SHORTCUT_CODES.operationsCalendar)
@@ -1369,6 +1371,7 @@ export function getAllowedMenus(role, permissions = [], isAdmin = false) {
 
 const ROUTE_PERMISSION_MAP = [
   { matcher: (pathname) => pathname === '/dashboard', codes: ['dashboard.home.view'] },
+  { matcher: (pathname) => pathname.startsWith('/dashboard/product-loan-request'), codes: ['storage.location.product_loans.add'] },
   { matcher: (pathname) => pathname === '/operations-calendar' || pathname.startsWith('/operations-calendar?'), codes: ['dashboard.operations_calendar.view'] },
   { matcher: (pathname) => pathname.startsWith('/dashboard/profile'), codes: ['myarklife.view'] },
   { matcher: (pathname) => pathname === '/dashboard/myarklife' || pathname.startsWith('/dashboard/myarklife/'), codes: ['myarklife.view'] },
