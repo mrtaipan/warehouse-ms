@@ -21,6 +21,8 @@ const MOVEMENTS = [
   ['REJECT_OUT', 'Barang dikeluarkan dari stok untuk didaftarkan sebagai reject.'],
   ['LOAN_OUT', 'Barang dikeluarkan dari stok untuk dipinjam.'],
   ['LOAN_RETURN', 'Barang pinjaman diterima kembali ke stok.'],
+  ['STOCK_OPNAME_IN', 'Selisih lebih hasil Stock Opname Arkline ditambahkan ke lokasi yang dihitung.'],
+  ['STOCK_OPNAME_OUT', 'Selisih kurang hasil Stock Opname Arkline dikurangi dari lokasi yang dihitung.'],
 ]
 
 export default function StorageMovementGuide({ onClose }) {

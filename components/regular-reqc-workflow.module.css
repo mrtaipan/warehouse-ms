@@ -24,7 +24,7 @@
 
 .resultFilters {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(160px, 1fr);
+  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(150px, 1fr));
   gap: 16px;
   padding: 20px 0 18px;
   border-top: 1px solid #eef2f7;
@@ -46,6 +46,10 @@
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(160px, 1fr);
   gap: 12px;
+}
+
+.queueSelectorsWithBrand {
+  grid-template-columns: minmax(150px, 1fr) minmax(0, 2fr) minmax(160px, 1fr);
 }
 
 .queueField {

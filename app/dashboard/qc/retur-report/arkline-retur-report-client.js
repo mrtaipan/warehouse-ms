@@ -3,7 +3,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
-import { Trash2 } from 'lucide-react'
+import { ClipboardCheck, Eye, Trash2 } from 'lucide-react'
 import { createClient } from '@/utils/supabase/browser'
 import { canRegisterUntrackedShelving, getEligibleRejectSources, getJakartaDayRange, requiresRejectSourceChoice, resolveRejectSource } from '@/utils/arkline-reject-registration.mjs'
 import styles from './retur-report.module.css'
@@ -64,13 +64,15 @@ function compareStorageSizes(left, right) {
   return leftSize.localeCompare(rightSize, undefined, { numeric: true })
 }
 
-function getStatusBadgeClass(status) {
+function getProgressStatusClass(status) {
   const normalized = String(status || 'SENT').toUpperCase()
-  if (normalized === 'FULLY_RETURNED') return styles.badgeCompleted
-  if (normalized === 'PARTIALLY_RETURNED') return styles.badgeWarning
-  if (normalized === 'CLOSED_SHORT') return styles.badgeDanger
-  return ''
+  if (normalized === 'FULLY_RETURNED') return styles.progressStatusComplete
+  if (normalized === 'PARTIALLY_RETURNED') return styles.progressStatusPartial
+  if (normalized === 'CLOSED_SHORT') return styles.progressStatusShort
+  return styles.progressStatusSent
 }
+
+const PROGRESS_STATUS_LEGEND = ['SENT', 'PARTIALLY_RETURNED', 'FULLY_RETURNED', 'CLOSED_SHORT']
 
 function getArrangementCycleType(row) {
   const normalized = String(row?.qcType || 'INITIAL').trim().toUpperCase().replaceAll('-', '_').replaceAll(' ', '_')
@@ -198,6 +200,24 @@ function buildReceiptSummary(batch) {
   const sizes = sizeRows.map((row) => ({ size: row.size, qty: row.remainingQty }))
 
   return { total, sizes, sizeRows }
+}
+
+function buildReturnProgressSizeRows(batch) {
+  const bySize = new Map()
+  ;(batch?.lines || []).forEach((line) => {
+    const sentSize = normalizeSize(line.size)
+    const sentRow = bySize.get(sentSize) || { size: sentSize, sentQty: 0, returnedQty: 0 }
+    sentRow.sentQty += Number(line.qty || 0)
+    bySize.set(sentSize, sentRow)
+
+    Object.entries(line.receivedQtyBySize || {}).forEach(([size, qty]) => {
+      const receivedSize = normalizeSize(size)
+      const receivedRow = bySize.get(receivedSize) || { size: receivedSize, sentQty: 0, returnedQty: 0 }
+      receivedRow.returnedQty += Number(qty || 0)
+      bySize.set(receivedSize, receivedRow)
+    })
+  })
+  return Array.from(bySize.values()).sort((a, b) => compareStorageSizes(a.size, b.size))
 }
 
 function getCorrectableSizeLines(batch) {
@@ -376,6 +396,9 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
   const [progressProductFilter, setProgressProductFilter] = useState('')
   const [progressRejectReasonFilter, setProgressRejectReasonFilter] = useState('')
   const [progressStatusFilter, setProgressStatusFilter] = useState('')
+  const [progressSentDateFilter, setProgressSentDateFilter] = useState('')
+  const [progressReceivedDateFilter, setProgressReceivedDateFilter] = useState('')
+  const [progressDetailBatch, setProgressDetailBatch] = useState(null)
   const [storageMatrixSort, setStorageMatrixSort] = useState({ key: 'name', direction: 'asc' })
   const [storageCategoryFilter, setStorageCategoryFilter] = useState('')
   const [storageSearch, setStorageSearch] = useState('')
@@ -421,6 +444,7 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
   const [sizeCorrectionDraft, setSizeCorrectionDraft] = useState({ fromLineId: '', toSize: '', qty: '', notes: '' })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const progressDetailSizeRows = useMemo(() => buildReturnProgressSizeRows(progressDetailBatch), [progressDetailBatch])
 
   const selectedRows = useMemo(
     () => eligibleRows.filter((row) => selectedIds.includes(row.id)),
@@ -583,6 +607,26 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
       formatStatus(a).localeCompare(formatStatus(b), undefined, { numeric: true })
     )
   }, [batches, progressPoFilter, progressSupplierFilter, progressProductFilter, progressRejectReasonFilter])
+  const matchesProgressBatch = useCallback((batch, ignoredFilter = '') => {
+    const matchesPo = !progressPoFilter || batch.poId === progressPoFilter
+    const matchesSupplier = !progressSupplierFilter || batch.supplierName === progressSupplierFilter
+    const matchesProduct = !progressProductFilter || batch.modelName === progressProductFilter
+    const matchesRejectReason = !progressRejectReasonFilter ||
+      batch.lines.some((line) => String(line.reasonId || line.reasonName || '').trim() === progressRejectReasonFilter)
+    const matchesStatus = !progressStatusFilter || String(batch.status || 'SENT') === progressStatusFilter
+    const matchesSentDate = ignoredFilter === 'sentDate' || !progressSentDateFilter || String(batch.returnDate || '').slice(0, 10) === progressSentDateFilter
+    const matchesReceivedDate = ignoredFilter === 'receivedDate' || !progressReceivedDateFilter ||
+      (batch.receiptGroups || []).some((receipt) => String(receipt.receiveDate || '').slice(0, 10) === progressReceivedDateFilter)
+    return matchesPo && matchesSupplier && matchesProduct && matchesRejectReason && matchesStatus && matchesSentDate && matchesReceivedDate
+  }, [progressPoFilter, progressSupplierFilter, progressProductFilter, progressRejectReasonFilter, progressStatusFilter, progressSentDateFilter, progressReceivedDateFilter])
+  const progressSentDateOptions = useMemo(() => Array.from(new Set(
+    [...batches.filter((batch) => matchesProgressBatch(batch, 'sentDate'))
+      .map((batch) => String(batch.returnDate || '').slice(0, 10)), progressSentDateFilter].filter(Boolean)
+  )).sort((a, b) => b.localeCompare(a)), [batches, matchesProgressBatch, progressSentDateFilter])
+  const progressReceivedDateOptions = useMemo(() => Array.from(new Set(
+    [...batches.filter((batch) => matchesProgressBatch(batch, 'receivedDate'))
+      .flatMap((batch) => (batch.receiptGroups || []).map((receipt) => String(receipt.receiveDate || '').slice(0, 10))), progressReceivedDateFilter].filter(Boolean)
+  )).sort((a, b) => b.localeCompare(a)), [batches, matchesProgressBatch, progressReceivedDateFilter])
   const filteredEligibleRows = useMemo(
     () =>
       eligibleRows
@@ -599,18 +643,8 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
     [eligibleRows, matchesArrangementFilters]
   )
   const filteredBatches = useMemo(
-    () =>
-      batches.filter((batch) => {
-        const matchesPo = !progressPoFilter || batch.poId === progressPoFilter
-        const matchesSupplier = !progressSupplierFilter || batch.supplierName === progressSupplierFilter
-        const matchesProduct = !progressProductFilter || batch.modelName === progressProductFilter
-        const matchesRejectReason =
-          !progressRejectReasonFilter ||
-          batch.lines.some((line) => String(line.reasonId || line.reasonName || '').trim() === progressRejectReasonFilter)
-        const matchesStatus = !progressStatusFilter || String(batch.status || 'SENT') === progressStatusFilter
-        return matchesPo && matchesSupplier && matchesProduct && matchesRejectReason && matchesStatus
-      }),
-    [batches, progressPoFilter, progressSupplierFilter, progressProductFilter, progressRejectReasonFilter, progressStatusFilter]
+    () => batches.filter((batch) => matchesProgressBatch(batch)),
+    [batches, matchesProgressBatch]
   )
   const groupedStorages = useMemo(() => {
     const grouped = new Map()
@@ -1912,6 +1946,29 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
               {progressStatusOptions.map((status) => <option key={status} value={status}>{formatStatus(status)}</option>)}
             </select>
           </div>
+          <div className={styles.field}>
+            <label htmlFor="return-progress-sent-date-filter">Sent Date</label>
+            <select id="return-progress-sent-date-filter" className={styles.input} value={progressSentDateFilter} onChange={(event) => setProgressSentDateFilter(event.target.value)}>
+              <option value="">All sent dates</option>
+              {progressSentDateOptions.map((date) => <option key={date} value={date}>{formatDate(date)}</option>)}
+            </select>
+          </div>
+          <div className={styles.field}>
+            <label htmlFor="return-progress-received-date-filter">Received Date</label>
+            <select id="return-progress-received-date-filter" className={styles.input} value={progressReceivedDateFilter} onChange={(event) => setProgressReceivedDateFilter(event.target.value)}>
+              <option value="">All received dates</option>
+              {progressReceivedDateOptions.map((date) => <option key={date} value={date}>{formatDate(date)}</option>)}
+            </select>
+          </div>
+        </div>
+
+        <div className={styles.progressLegend} aria-label="Return status legend">
+          {PROGRESS_STATUS_LEGEND.map((status) => (
+            <span key={status} className={styles.progressLegendItem}>
+              <span className={`${styles.progressStatusSymbol} ${getProgressStatusClass(status)}`} aria-hidden="true" />
+              {formatStatus(status)}
+            </span>
+          ))}
         </div>
 
         {!batches.length ? (
@@ -1919,21 +1976,41 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
         ) : !filteredBatches.length ? (
           <div className={styles.empty}>No Arkline return batch matches the selected filters.</div>
         ) : (
-          <div className={styles.batchList}>
-            {filteredBatches.map((batch) => {
+          <div className={styles.tableWrap}>
+            <table className={`${styles.table} ${styles.progressTable}`}>
+              <thead><tr>
+                <th>Return Number</th>
+                <th>PO</th>
+                <th>Product</th>
+                <th className={styles.centerNumberCell}>Sent</th>
+                <th className={styles.centerNumberCell}>Returned</th>
+                <th className={styles.centerNumberCell}>Short</th>
+                <th>Status</th>
+                <th className={styles.progressActionCell}>Action</th>
+              </tr></thead>
+              <tbody>{filteredBatches.map((batch) => {
               const canReceive = !['FULLY_RETURNED', 'CLOSED_SHORT'].includes(batch.status)
               return (
-                <article key={batch.id} className={styles.batchCard}>
-                  <div className={styles.batchHeader}>
-                    <div className={styles.batchTitle}>
-                      <strong>{batch.returnNumber}</strong>
-                      <span className={`${styles.badge} ${getStatusBadgeClass(batch.status)}`.trim()}>{formatStatus(batch.status)}</span>
-                    </div>
-                    <div className={styles.batchHeaderActions}>
+                <tr key={batch.id}>
+                  <td className={styles.progressReturnNumber}>{batch.returnNumber}</td>
+                  <td className={styles.progressPo}>{batch.poId}</td>
+                  <td><strong className={styles.progressProductName}>{batch.modelName || '-'}</strong><small className={styles.progressSku}>{batch.skuInduk || ''}</small></td>
+                  <td className={styles.centerNumberCell}>{batch.sentQty}</td>
+                  <td className={styles.centerNumberCell}>{batch.returnedQty}</td>
+                  <td className={styles.centerNumberCell}>{batch.shortQty}</td>
+                  <td className={styles.progressStatusCell}><span className={`${styles.progressStatusSymbol} ${getProgressStatusClass(batch.status)}`} role="img" aria-label={formatStatus(batch.status)} title={formatStatus(batch.status)} /></td>
+                  <td className={styles.progressActionCell}>
+                    <div className={styles.progressActions}>
+                      <button type="button" className={styles.progressIconButton} onClick={() => setProgressDetailBatch(batch)} aria-label={`View return details for ${batch.returnNumber}`} title="View return details">
+                        <Eye size={17} aria-hidden="true" />
+                      </button>
+                      <button type="button" className={styles.progressIconButton} onClick={() => openReceiptModal(batch)} disabled={!canEdit || !canReceive} aria-label={`Record returned goods for ${batch.returnNumber}`} title="Record returned goods">
+                        <ClipboardCheck size={17} aria-hidden="true" />
+                      </button>
                       {isAdmin && batch.status === 'SENT' && batch.returnedQty === 0 && batch.shortQty === 0 ? (
                         <button
                           type="button"
-                          className={`${styles.secondaryButton} ${styles.deleteBatchButton}`}
+                          className={`${styles.progressIconButton} ${styles.progressDeleteButton}`}
                           onClick={() => openDeleteBatch(batch)}
                           disabled={saving}
                           aria-label={`Delete return batch ${batch.returnNumber}`}
@@ -1942,29 +2019,12 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
                           <Trash2 size={17} aria-hidden="true" />
                         </button>
                       ) : null}
-                      <button
-                        type="button"
-                        className={styles.secondaryButton}
-                        onClick={() => openReceiptModal(batch)}
-                        disabled={!canEdit || !canReceive}
-                      >
-                        Record Returned Goods
-                      </button>
                     </div>
-                  </div>
-                  <div className={styles.batchMeta}>
-                    <div className={styles.metric}><span>PO</span><strong>{batch.poId}</strong></div>
-                    <div className={styles.metric}><span>Product</span><strong>{batch.modelName}</strong></div>
-                    <div className={styles.metric}><span>Sent</span><strong>{batch.sentQty}</strong></div>
-                    <div className={styles.metric}><span>Returned</span><strong>{batch.returnedQty}</strong></div>
-                    <div className={styles.metric}><span>Short</span><strong>{batch.shortQty}</strong></div>
-                  </div>
-                  <p className={styles.notice}>
-                    Round {batch.roundNumber} sent on {formatDate(batch.returnDate)} to {batch.supplierName || 'supplier not recorded'}.
-                  </p>
-                </article>
+                  </td>
+                </tr>
               )
-            })}
+            })}</tbody>
+            </table>
           </div>
         )}
       </section>
@@ -2629,6 +2689,47 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
               <button type="button" className={styles.secondaryButton} onClick={closeStorageModal} disabled={saving}>Cancel</button>
               <button type="button" className={styles.primaryButton} onClick={saveStorageBatch} disabled={saving}>{saving ? 'Saving...' : 'Save Storage Batch'}</button>
             </div>
+          </div>
+        </div>
+      ) : null}
+
+      {progressDetailBatch ? (
+        <div className={styles.overlay} role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setProgressDetailBatch(null)
+        }}>
+          <div className={`${styles.modal} ${styles.progressDetailModal}`} role="dialog" aria-modal="true" aria-labelledby="progress-detail-title">
+            <div className={styles.modalHeader}>
+              <div>
+                <h2 id="progress-detail-title">Return Details</h2>
+                <p>{progressDetailBatch.returnNumber} / {progressDetailBatch.poId} / {progressDetailBatch.modelName}</p>
+              </div>
+              <button type="button" className={styles.closeButton} onClick={() => setProgressDetailBatch(null)} aria-label="Close">X</button>
+            </div>
+            <div className={styles.progressModalTimeline}>
+              <span>Round {progressDetailBatch.roundNumber} sent on {formatDate(progressDetailBatch.returnDate)} to {progressDetailBatch.supplierName || 'supplier not recorded'}.</span>
+              {progressDetailBatch.receiptGroups?.length ? <span>Received on {Array.from(new Set(progressDetailBatch.receiptGroups.map((receipt) => String(receipt.receiveDate || '').slice(0, 10)).filter(Boolean))).sort().map(formatDate).join(', ')}.</span> : null}
+            </div>
+            {progressDetailSizeRows.length ? (
+              <div className={styles.progressSizeTableWrap}>
+                <table className={styles.progressSizeTable}>
+                  <thead><tr><th>Size</th><th>Sent Qty</th><th>Returned Qty</th></tr></thead>
+                  <tbody>
+                    {progressDetailSizeRows.map((row) => (
+                      <tr key={row.size}>
+                        <td>{row.size}</td>
+                        <td>{row.sentQty}</td>
+                        <td>{row.returnedQty}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot><tr>
+                    <th>Total</th>
+                    <th>{progressDetailSizeRows.reduce((sum, row) => sum + row.sentQty, 0)}</th>
+                    <th>{progressDetailSizeRows.reduce((sum, row) => sum + row.returnedQty, 0)}</th>
+                  </tr></tfoot>
+                </table>
+              </div>
+            ) : <p className={styles.empty}>No size details are available for this return batch.</p>}
           </div>
         </div>
       ) : null}

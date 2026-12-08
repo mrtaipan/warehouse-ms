@@ -687,6 +687,7 @@ const styles = {
     borderRadius: '10px',
     background: '#ffffff',
     overflow: 'hidden',
+    flexShrink: 0,
   },
   readOnlyRejectSectionHeader: {
     width: '100%',
@@ -1910,8 +1911,13 @@ export default function QcDashboardPage() {
     adjustment: false,
     timeline: false,
     inspector: false,
+    gradeAFinalization: false,
   })
   const [savingRejectDetail, setSavingRejectDetail] = useState(false)
+  const [arklineReqcGradeAPreviews, setArklineReqcGradeAPreviews] = useState({})
+  const [confirmArklineReqcGroupId, setConfirmArklineReqcGroupId] = useState('')
+  const [finalizingArklineReqcGroupId, setFinalizingArklineReqcGroupId] = useState('')
+  const [arklineGradeASizeDrafts, setArklineGradeASizeDrafts] = useState({})
 
   useEffect(() => {
     let cancelled = false
@@ -3097,6 +3103,74 @@ export default function QcDashboardPage() {
     () => new Map(selectedRejectTaskRows.map((item) => [String(item.id), item])),
     [selectedRejectTaskRows]
   )
+  const selectedRejectReceiptGroupIds = useMemo(
+    () => Array.from(new Set(selectedRejectTaskRows
+      .map((item) => String(item.source_receipt_group_id || ''))
+      .filter(Boolean))).sort(),
+    [selectedRejectTaskRows]
+  )
+  const selectedRejectReceiptGroupKey = selectedRejectReceiptGroupIds.join(',')
+  useEffect(() => {
+    if (!rejectDetailSummary || qcMode !== 're_qc' || reQcSource !== 'arkline' || !selectedRejectReceiptGroupKey) {
+      setArklineReqcGradeAPreviews({})
+      setConfirmArklineReqcGroupId('')
+      return
+    }
+
+    let cancelled = false
+    const groupIds = selectedRejectReceiptGroupKey.split(',')
+    Promise.all(groupIds.map(async (groupId) => {
+      const { data, error: previewError } = await supabase.rpc('preview_arkline_reqc_grade_a', { p_receipt_group_id: groupId })
+      return [groupId, previewError ? { ready: false, reason: previewError.message } : data]
+    })).then((entries) => {
+      if (!cancelled) {
+        setArklineReqcGradeAPreviews(Object.fromEntries(entries))
+        setArklineGradeASizeDrafts((current) => {
+          const next = { ...current }
+          entries.forEach(([groupId, preview]) => {
+            const key = (preview?.receipt_group_ids || [groupId]).join(',')
+            if (next[key] === undefined) {
+              next[key] = Object.fromEntries((preview?.sizes || []).map((row) => [row.size, String(Math.max(0, Number(row.qty_a || 0))) ]))
+            }
+          })
+          return next
+        })
+      }
+    })
+    return () => { cancelled = true }
+  }, [qcMode, reQcSource, rejectDetailSummary, selectedRejectReceiptGroupKey])
+
+  async function handleFinalizeArklineReqcGradeA(groupId) {
+    const preview = arklineReqcGradeAPreviews[groupId]
+    const manualSizeOnlyReasons = ['Reject qty exceeds the received qty for a size.', 'Grade A by size does not match the graded Grade A total.']
+    if ((!preview?.ready && !manualSizeOnlyReasons.includes(preview?.reason)) || finalizingArklineReqcGroupId) return
+    const groupKey = (preview?.receipt_group_ids || [groupId]).join(',')
+    const sizeDraft = arklineGradeASizeDrafts[groupKey] || {}
+    const sizeAllocation = Object.entries(sizeDraft).map(([size, qty]) => ({ size, qty: Number(qty || 0) }))
+    if (sizeAllocation.reduce((sum, row) => sum + row.qty, 0) !== Number(preview?.grade_a_qty || 0)) {
+      setRejectDetailError('Grade A size quantities must match the Grade A total before finalizing.')
+      return
+    }
+    setFinalizingArklineReqcGroupId(groupId)
+    setRejectDetailError('')
+    const { error: finalizeError } = await supabase.rpc('finalize_arkline_reqc_grade_a_manual', {
+      p_receipt_group_id: groupId,
+      p_size_allocation: sizeAllocation,
+    })
+    if (finalizeError) {
+      setRejectDetailError(finalizeError.message)
+    } else {
+      const groupIds = arklineReqcGradeAPreviews[groupId]?.receipt_group_ids || [groupId]
+      const previews = await Promise.all(groupIds.map(async (receiptGroupId) => {
+        const { data } = await supabase.rpc('preview_arkline_reqc_grade_a', { p_receipt_group_id: receiptGroupId })
+        return [receiptGroupId, data]
+      }))
+      setArklineReqcGradeAPreviews((current) => ({ ...current, ...Object.fromEntries(previews) }))
+      setSuccess('Grade A moved to Storage Queue by size.')
+      setConfirmArklineReqcGroupId('')
+    }
+    setFinalizingArklineReqcGroupId('')
+  }
   const selectedRejectSummaryKey = useMemo(
     () => (rejectDetailSummary ? getSummaryRejectKey(rejectDetailSummary) : ''),
     [rejectDetailSummary]
@@ -3208,6 +3282,18 @@ export default function QcDashboardPage() {
         : [...rejectDraftRows].sort((a, b) => compareRejectDetailRows(a, b, selectedRejectReasonNameById)),
     [canEditArklineRejectDetail, rejectDraftRows, selectedRejectReasonNameById]
   )
+  const rejectDraftSizeSummary = useMemo(() => {
+    const bySize = new Map()
+    rejectDraftRows.forEach((row) => {
+      const qty = Number(row.qty || 0)
+      const grade = String(row.grade || '').trim().toUpperCase()
+      if (!Number.isFinite(qty) || qty <= 0 || (grade !== 'B' && grade !== 'C')) return
+
+      const size = String(row.size || '').trim().toUpperCase() || 'NO SIZE SELECTED'
+      bySize.set(size, Number(bySize.get(size) || 0) + qty)
+    })
+    return Array.from(bySize, ([size, qty]) => ({ size, qty })).sort((a, b) => compareApparelSize(a.size, b.size))
+  }, [rejectDraftRows])
   const selectedRejectSortedExistingDetails = useMemo(
     () => [...selectedRejectExistingDetails].sort((a, b) => compareRejectDetailRows(a, b, selectedRejectReasonNameById)),
     [selectedRejectExistingDetails, selectedRejectReasonNameById]
@@ -4167,6 +4253,7 @@ export default function QcDashboardPage() {
       adjustment: false,
       timeline: false,
       inspector: false,
+      gradeAFinalization: false,
     })
     setRejectAdjustmentDraft({
       adjustmentType: 'transfer',
@@ -4678,7 +4765,7 @@ export default function QcDashboardPage() {
     const primaryFlowQty = rows.reduce((sum, item) => sum + Number(item.primaryFlowQty || 0), 0)
     const otherFlowQty = rows.reduce((sum, item) => sum + Number(item.otherFlowQty || 0), 0)
     const flowLabel = tone === 'unrepairable' ? 'Stored' : 'Sent'
-    const otherFlowLabel = tone === 'unrepairable' ? 'Returned' : 'Stored'
+    const otherFlowLabel = tone === 'unrepairable' ? 'Sent' : 'Stored'
     const flowLabelLower = flowLabel.toLowerCase()
     const sectionStyle = {
       ...styles.rejectSummarySectionRow,
@@ -4954,7 +5041,7 @@ export default function QcDashboardPage() {
 
     return (
       <div style={styles.readOnlyRejectSection}>
-        <button type="button" style={styles.readOnlyRejectSectionHeader} onClick={() => toggleReadOnlyRejectSection(sectionKey)}>
+        <button type="button" style={styles.readOnlyRejectSectionHeader} aria-expanded={expanded} onClick={() => toggleReadOnlyRejectSection(sectionKey)}>
           <span>{title}</span>
           <span style={styles.readOnlyRejectSectionMeta}>
             {meta ? `${meta} ` : ''}
@@ -6141,6 +6228,74 @@ export default function QcDashboardPage() {
               </div>
             </div>
 
+            {qcMode === 're_qc' && reQcSource === 'arkline' && selectedRejectReceiptGroupIds.length > 0 ? (
+              renderReadOnlyRejectSection(
+                'gradeAFinalization',
+                'Grade A Finalization',
+                `${selectedRejectReceiptGroupIds.length} receipt groups`,
+                <div style={{ display: 'grid', gap: '16px' }}>
+                {selectedRejectReceiptGroupIds.filter((groupId) => {
+                  const receiptGroupIds = arklineReqcGradeAPreviews[groupId]?.receipt_group_ids
+                  return !receiptGroupIds?.length || receiptGroupIds.find((id) => selectedRejectReceiptGroupIds.includes(id)) === groupId
+                }).map((groupId) => {
+                  const preview = arklineReqcGradeAPreviews[groupId]
+                  const isConfirming = confirmArklineReqcGroupId === groupId
+                  const isFinalizing = finalizingArklineReqcGroupId === groupId
+                  const groupKey = (preview?.receipt_group_ids || [groupId]).join(',')
+                  const draft = arklineGradeASizeDrafts[groupKey] || {}
+                  const draftTotal = Object.values(draft).reduce((sum, qty) => sum + Number(qty || 0), 0)
+                  const canFinalize = preview?.ready || ['Reject qty exceeds the received qty for a size.', 'Grade A by size does not match the graded Grade A total.'].includes(preview?.reason)
+                  const hasSizeDifference = (preview?.sizes || []).some((row) => Number(draft[row.size] || 0) !== Math.max(0, Number(row.qty_a || 0)))
+                  return (
+                    <div key={groupId} style={{ borderBottom: '1px solid #e2e8f0', paddingBottom: '16px', display: 'grid', gap: '12px', minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                        <strong style={{ color: '#111827', fontSize: '14px' }}>{preview?.return_number || 'Return receipt'}{preview?.receive_date ? ` / ${preview.receive_date}` : ''}</strong>
+                        <span style={{ color: '#475569', fontSize: '13px' }}>Received {preview?.received_qty ?? '-'} / Grade A {preview?.grade_a_qty ?? '-'} / Reject B/C {preview?.reject_detail_qty ?? '-'}</span>
+                      </div>
+                      {preview?.receipt_group_ids?.length > 1 ? <span style={{ color: '#64748b', fontSize: '12px' }}>{preview.receipt_group_ids.length} receipt entries combined</span> : null}
+                      <div style={{ overflowX: 'auto' }}>
+                        <table style={{ width: '100%', minWidth: '480px', borderCollapse: 'collapse', fontSize: '13px' }}>
+                          <thead><tr style={{ background: '#f8fafc', color: '#475569' }}>
+                            <th style={{ ...styles.th, textAlign: 'left' }}>Size</th>
+                            <th style={{ ...styles.th, textAlign: 'center' }}>Received</th>
+                            <th style={{ ...styles.th, textAlign: 'center' }}>Reject</th>
+                            <th style={{ ...styles.th, textAlign: 'center' }}>Suggested A</th>
+                            <th style={{ ...styles.th, textAlign: 'center' }}>Verified A</th>
+                          </tr></thead>
+                          <tbody>{(preview?.sizes || []).map((row) => (
+                            <tr key={row.size}>
+                              <td style={styles.td}>{row.size}</td>
+                              <td style={{ ...styles.td, textAlign: 'center' }}>{row.received_qty ?? '-'}</td>
+                              <td style={{ ...styles.td, textAlign: 'center' }}>{row.rejected_qty ?? '-'}</td>
+                              <td style={{ ...styles.td, textAlign: 'center', color: Number(row.qty_a || 0) < 0 ? '#b91c1c' : '#334155' }}>{row.qty_a ?? '-'}</td>
+                              <td style={{ ...styles.td, textAlign: 'center', width: '120px' }}>
+                                <input type="number" min="0" step="1" aria-label={`Verified Grade A qty for size ${row.size}`} value={draft[row.size] ?? '0'} disabled={Boolean(preview?.finalization_id)} onChange={(event) => setArklineGradeASizeDrafts((current) => ({ ...current, [groupKey]: { ...(current[groupKey] || {}), [row.size]: event.target.value } }))} style={{ ...styles.input, width: '88px', height: '36px', textAlign: 'center' }} />
+                              </td>
+                            </tr>
+                          ))}</tbody>
+                        </table>
+                      </div>
+                      <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center', fontSize: '13px' }}>
+                        <strong style={{ color: draftTotal === Number(preview?.grade_a_qty || 0) ? '#0f766e' : '#b91c1c' }}>Entered by size: {draftTotal} / Grade A {preview?.grade_a_qty || 0}</strong>
+                        {hasSizeDifference || (preview?.sizes || []).some((row) => Number(row.qty_a || 0) < 0) ? <span style={{ color: '#b45309' }}>Check physical sizes: the suggested breakdown does not match the verified allocation.</span> : null}
+                      </div>
+                      {preview?.reason && !canFinalize ? <span style={{ color: preview.finalization_id ? '#0f766e' : '#b45309', fontSize: '13px' }}>{preview.reason}</span> : null}
+                      {isConfirming ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: '13px', color: '#475569' }}>Move {preview.grade_a_qty} pcs to Storage Queue?</span>
+                          <button type="button" style={styles.secondaryButton} onClick={() => setConfirmArklineReqcGroupId('')} disabled={isFinalizing}>Cancel</button>
+                          <button type="button" style={styles.primaryButton} onClick={() => handleFinalizeArklineReqcGradeA(groupId)} disabled={isFinalizing || draftTotal !== Number(preview?.grade_a_qty || 0)}>{isFinalizing ? 'Finalizing...' : 'Confirm'}</button>
+                        </div>
+                      ) : (
+                        <button type="button" style={{ ...styles.primaryButton, ...(!canFinalize || draftTotal !== Number(preview?.grade_a_qty || 0) ? { opacity: 0.55, cursor: 'not-allowed' } : {}) }} disabled={!canFinalize || draftTotal !== Number(preview?.grade_a_qty || 0) || Boolean(finalizingArklineReqcGroupId) || Boolean(preview?.finalization_id)} onClick={() => setConfirmArklineReqcGroupId(groupId)} title={preview?.reason || 'Move Grade A to Storage Queue'}>{preview?.finalization_id ? 'Finalized' : 'Finalize Grade A'}</button>
+                      )}
+                    </div>
+                  )
+                })}
+                </div>
+              )
+            ) : null}
+
             {canEditArklineRejectDetail ? (
               <div style={styles.inspectorSection}>
                 <button type="button" style={{ ...styles.inspectorSectionHeader, cursor: 'default' }}>
@@ -6186,6 +6341,11 @@ export default function QcDashboardPage() {
               <div style={styles.headerRow}>
                 <div>
                   <h3 style={{ ...styles.sectionTitle, fontSize: '16px' }}>Arkline Reject Detail</h3>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: '16px', rowGap: '4px', marginTop: '6px', fontSize: '13px', color: '#475569', fontVariantNumeric: 'tabular-nums' }}>
+                    {rejectDraftSizeSummary.length ? rejectDraftSizeSummary.map(({ size, qty }) => (
+                      <span key={size}><strong>{size}:</strong> {formatNumber(qty)}</span>
+                    )) : <span>No reject qty entered yet.</span>}
+                  </div>
                 </div>
               </div>
 

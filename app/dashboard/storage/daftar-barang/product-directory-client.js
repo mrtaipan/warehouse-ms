@@ -9,6 +9,7 @@ import { ADMIN_EMAIL } from '@/utils/permissions'
 import { getProfileByAuthenticatedUser } from '@/utils/user-profiles'
 import { getDisplayedReleaseCount, getProductReleaseState, matchesProductReleaseFilter } from './product-release-status'
 import { buildBundleTransferGroups } from '@/utils/bundle-group-transfer.mjs'
+import { getProductVariantMergeCompatibility } from '@/utils/product-variant-merge-eligibility.mjs'
 
 const supabase = createClient()
 const BATCH_SIZE = 1000
@@ -2280,12 +2281,16 @@ export default function ProductDirectoryClient({ embedded = false, activeSection
       if (!variantId) return
 
       const variant = lookup.variantById.get(variantId) || {}
+      const productModelId = Number(variant.product_model_id || item.productModelId || 0)
+      const model = lookup.modelById.get(productModelId)
       const option =
         optionsByVariantId.get(variantId) || {
           variantId,
           sku: normalize(variant.variant_code || item.sourceVariantCode || item.sku) || '-',
           productName: normalize(variant.selling_name || item.productName || variant.variant_name || variant.variant_label || variant.variant_code) || 'PL ITEM',
-          productModelId: Number(item.productModelId || variant.product_model_id || 0),
+          productModelId,
+          brandId: Number(model?.brand_id || 0),
+          categoryId: Number(model?.category_id || 0),
           mergedIntoVariantId: Number(variant.merged_into_variant_id || 0),
           qty: 0,
           rowIds: [],
@@ -2308,7 +2313,7 @@ export default function ProductDirectoryClient({ embedded = false, activeSection
         plNameList: Array.from(option.plNames).filter(Boolean).sort((left, right) => naturalSort.compare(left, right)),
       }))
       .sort((left, right) => naturalSort.compare(left.sku, right.sku))
-  }, [lookup.variantById, selectedDetailItems])
+  }, [lookup.modelById, lookup.variantById, selectedDetailItems])
   const mergeEligibility = useMemo(() => {
     if (!canSelectSkuRows) {
       return { canMerge: false, reason: 'Choose MOB or OI before merging SKU.' }
@@ -2326,10 +2331,8 @@ export default function ProductDirectoryClient({ embedded = false, activeSection
       return { canMerge: false, reason: 'Select at least 2 different SKU variants to merge.' }
     }
 
-    const productModelIds = Array.from(new Set(mergeOptions.map((item) => Number(item.productModelId || 0)).filter(Boolean)))
-    if (productModelIds.length !== 1) {
-      return { canMerge: false, reason: 'Merged SKU rows must belong to the same product model.' }
-    }
+    const compatibility = getProductVariantMergeCompatibility(mergeOptions)
+    if (!compatibility.canMerge) return compatibility
 
     if (mergeOptions.some((item) => item.mergedIntoVariantId)) {
       return { canMerge: false, reason: 'One selected SKU is already merged. Choose active SKU rows only.' }
@@ -2338,7 +2341,6 @@ export default function ProductDirectoryClient({ embedded = false, activeSection
     return {
       canMerge: true,
       reason: `Merge ${mergeOptions.length} selected SKU variants.`,
-      productModelId: productModelIds[0],
       variantIds: mergeOptions.map((item) => item.variantId),
     }
   }, [canSelectSkuRows, mergeOptions, selectedDetailItems.length, selectedHasTransferOverlay])

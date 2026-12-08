@@ -38,6 +38,14 @@ function getQueueSizeKey(row) {
   return String(row.size || '').trim().toUpperCase() || '__NO_SIZE__'
 }
 
+function getQueueBrandKey(row, brandNameByCode) {
+  const explicitCode = String(row?.brand_code || '').trim().toUpperCase()
+  if (explicitCode) return explicitCode
+  const variantCode = String(row?.source_variant_code || row?.sku_id || '').trim().toUpperCase()
+  const prefix = variantCode.slice(0, 3)
+  return brandNameByCode.has(prefix) ? prefix : `UNMAPPED:${prefix || 'UNKNOWN'}`
+}
+
 async function loadAllRows(buildQuery) {
   const pageSize = 1000
   const rows = []
@@ -76,6 +84,7 @@ export default function RegularReQcWorkflow({ view = 'queue', source = 'regular'
   const [selectedPrintKeys, setSelectedPrintKeys] = useState([])
   const [resultTab, setResultTab] = useState(isArklineLoan && view === 'results' ? 'summary' : 'arrangement')
   const [search, setSearch] = useState('')
+  const [brandFilter, setBrandFilter] = useState('')
   const [sizeFilter, setSizeFilter] = useState('')
   const [detailKey, setDetailKey] = useState('')
   const [profileRows, setProfileRows] = useState([])
@@ -100,7 +109,7 @@ export default function RegularReQcWorkflow({ view = 'queue', source = 'regular'
       view === 'queue' ? getRolesForPermissionCode(supabase, 'qc.grading_task.view') : Promise.resolve({ data: [], error: null }),
       view === 'results' ? loadAllRows(() => supabase.from('warehouse_reject_storage').select('id, koli_number').eq('status', 'DRAFT').like('koli_number', 'R-%').order('id')) : Promise.resolve({ data: [], error: null }),
       view === 'results' ? supabase.from('dir_categories').select('id, category_name, full_name') : Promise.resolve({ data: [], error: null }),
-      view === 'results' && !isArklineLoan ? loadAllRows(() => supabase.from('dir_brands').select('brand_code, brand_name').order('id')) : Promise.resolve({ data: [], error: null }),
+      !isArklineLoan ? loadAllRows(() => supabase.from('dir_brands').select('brand_code, brand_name').order('id')) : Promise.resolve({ data: [], error: null }),
       view === 'results' ? loadAllRows(() => supabase.from('warehouse_reject_storage').select('id, reqc_result_id, koli_number, status').not('reqc_result_id', 'is', null).order('id')) : Promise.resolve({ data: [], error: null }),
       view === 'results' ? loadAllRows(() => supabase.from('reqc_adjustments').select('*').order('created_at', { ascending: false }).order('id')) : Promise.resolve({ data: [], error: null }),
     ])
@@ -151,6 +160,10 @@ export default function RegularReQcWorkflow({ view = 'queue', source = 'regular'
     })
     return allocatedByQueue
   }, [tasks])
+  const brandNameByCode = useMemo(
+    () => new Map(brandRows.map((row) => [String(row.brand_code || '').trim().toUpperCase(), String(row.brand_name || '').trim()])),
+    [brandRows]
+  )
 
   const matchesDate = useCallback((value) => {
     if (allTime || (!dateFrom && !dateTo)) return true
@@ -163,17 +176,20 @@ export default function RegularReQcWorkflow({ view = 'queue', source = 'regular'
 
   const summaryMetrics = useMemo(() => {
     const queueLookup = new Map(queueRows.map((row) => [row.id, row]))
-    const keyword = String(externalSearch ?? '').trim().toLowerCase()
+    const keyword = String(externalSearch ?? search).trim().toLowerCase()
     const visibleTasks = tasks.filter((task) => {
       const queue = queueLookup.get(task.reqc_queue_id)
-      return matchesDate(task.finished_at || task.created_at) && (!keyword || [queue?.sku_id, queue?.source_variant_code, queue?.item_name].some((value) => String(value || '').toLowerCase().includes(keyword)))
+      return queue && matchesDate(task.finished_at || task.created_at) &&
+        (!keyword || [queue.sku_id, queue.source_variant_code, queue.item_name].some((value) => String(value || '').toLowerCase().includes(keyword))) &&
+        (isArklineLoan || !brandFilter || getQueueBrandKey(queue, brandNameByCode) === brandFilter) &&
+        (!sizeFilter || String(queue.size || '').trim().toUpperCase() === sizeFilter)
     })
     const allocation = visibleTasks.reduce((sum, task) => sum + Number(task.allocated_qty || 0), 0)
     const graded = visibleTasks.reduce((sum, task) => task.status === 'done'
       ? sum + Number(task.qty_a || 0) + Number(task.qty_b || 0) + Number(task.qty_c || 0)
       : sum, 0)
     return { allocation, graded, gap: graded - allocation }
-  }, [externalSearch, matchesDate, queueRows, tasks])
+  }, [brandFilter, brandNameByCode, externalSearch, isArklineLoan, matchesDate, queueRows, search, sizeFilter, tasks])
 
   useEffect(() => {
     if (view === 'results' && !loading) onSummaryMetricsChange?.(summaryMetrics)
@@ -208,8 +224,14 @@ export default function RegularReQcWorkflow({ view = 'queue', source = 'regular'
     queueProducts.forEach(({ row }) => counts.set(row.item_name, (counts.get(row.item_name) || 0) + 1))
     return counts
   }, [queueProducts])
+  const matchesQueueSearch = (row) => !search.trim() ||
+    [row.sku_id, row.source_variant_code, row.item_name].some((value) => String(value || '').toLowerCase().includes(search.trim().toLowerCase()))
+  const queueBrandOptions = Array.from(new Set(queueProducts
+    .filter(({ row }) => matchesQueueSearch(row))
+    .map(({ row }) => getQueueBrandKey(row, brandNameByCode))))
+    .sort((a, b) => (brandNameByCode.get(a) || a).localeCompare(brandNameByCode.get(b) || b, undefined, { numeric: true }))
   const filteredQueueProducts = queueProducts.filter(({ row }) =>
-    !search.trim() || [row.sku_id, row.source_variant_code, row.item_name].some((value) => String(value || '').toLowerCase().includes(search.trim().toLowerCase()))
+    matchesQueueSearch(row) && (isArklineLoan || !brandFilter || getQueueBrandKey(row, brandNameByCode) === brandFilter)
   )
   const sizeOptions = useMemo(() => {
     if (!selectedProduct) return []
@@ -315,21 +337,31 @@ export default function RegularReQcWorkflow({ view = 'queue', source = 'regular'
   const profileByEmail = new Map(profileRows.map((row) => [String(row.email || '').trim().toLowerCase(), row.display_name]))
   const inspectorName = (email) => profileByEmail.get(String(email || '').trim().toLowerCase()) || 'Inspector not found'
   const rejectKoliByResult = new Map(rejectStorageRows.map((row) => [row.reqc_result_id, row.koli_number]))
-  const sizeOptionsForResults = Array.from(new Set(resultRows.map((row) => queueById.get(row.reqc_queue_id)?.size).filter(Boolean))).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-  const brandNameByCode = new Map(brandRows.map((row) => [String(row.brand_code || '').trim().toUpperCase(), String(row.brand_name || '').trim()]))
-  const matchesResultFilters = (result) => {
+  const matchesResultFilters = (result, ignoredFilter = '') => {
     const queue = queueById.get(result.reqc_queue_id)
     if (!queue) return false
     const keyword = String(externalSearch ?? search).trim().toLowerCase()
     return (!keyword || [queue.sku_id, queue.source_variant_code, queue.item_name].some((value) => String(value || '').toLowerCase().includes(keyword))) &&
-      (!sizeFilter || String(queue.size || '').toUpperCase() === sizeFilter)
+      (isArklineLoan || ignoredFilter === 'brand' || !brandFilter || getQueueBrandKey(queue, brandNameByCode) === brandFilter) &&
+      (ignoredFilter === 'size' || !sizeFilter || String(queue.size || '').trim().toUpperCase() === sizeFilter)
   }
+  const brandOptionsForResults = Array.from(new Set(resultRows
+    .filter((row) => matchesResultFilters(row, 'brand') && matchesDate(row.created_at))
+    .map((row) => getQueueBrandKey(queueById.get(row.reqc_queue_id), brandNameByCode))))
+    .sort((a, b) => (brandNameByCode.get(a) || a).localeCompare(brandNameByCode.get(b) || b, undefined, { numeric: true }))
+  const sizeOptionsForResults = Array.from(new Set(resultRows
+    .filter((row) => matchesResultFilters(row, 'size') && matchesDate(row.created_at))
+    .map((row) => queueById.get(row.reqc_queue_id)?.size)
+    .filter(Boolean))).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
   const filteredPendingResults = pendingResults.filter((row) => matchesResultFilters(row) && matchesDate(row.created_at))
   const filteredResults = resultRows.filter((row) => matchesResultFilters(row) && matchesDate(row.created_at))
   const inspectorPerformance = Array.from(tasks.reduce((groups, task) => {
     const queue = queueById.get(task.reqc_queue_id)
     const keyword = String(externalSearch ?? search).trim().toLowerCase()
-    if (!matchesDate(task.finished_at || task.created_at) || (keyword && ![queue?.sku_id, queue?.source_variant_code, queue?.item_name].some((value) => String(value || '').toLowerCase().includes(keyword)))) return groups
+    if (!queue || !matchesDate(task.finished_at || task.created_at) ||
+      (keyword && ![queue.sku_id, queue.source_variant_code, queue.item_name].some((value) => String(value || '').toLowerCase().includes(keyword))) ||
+      (!isArklineLoan && brandFilter && getQueueBrandKey(queue, brandNameByCode) !== brandFilter) ||
+      (sizeFilter && String(queue.size || '').trim().toUpperCase() !== sizeFilter)) return groups
     const key = String(task.assigned_to || '').trim().toLowerCase()
     const row = groups.get(key) || { key, name: inspectorName(task.assigned_to), allocated: 0, qtyA: 0, qtyB: 0, qtyC: 0 }
     row.allocated += Number(task.allocated_qty || 0)
@@ -345,7 +377,7 @@ export default function RegularReQcWorkflow({ view = 'queue', source = 'regular'
     const queue = queueById.get(result.reqc_queue_id)
     const sku = String(queue?.sku_id || queue?.source_variant_code || '').trim()
     const key = sku.toUpperCase() || getQueueProductKey(queue)
-    const group = groups.get(key) || { key, sku: sku || 'No SKU', name: queue?.item_name || 'Product', brand: queue?.brand_code || '', brandName: brandNameByCode.get(String(queue?.brand_code || '').trim().toUpperCase()) || '', qtyA: 0, qtyB: 0, qtyC: 0, rows: [] }
+    const group = groups.get(key) || { key, sku: sku || 'No SKU', name: queue?.item_name || 'Product', brand: queue?.brand_code || '', brandName: brandNameByCode.get(getQueueBrandKey(queue, brandNameByCode)) || '', qtyA: 0, qtyB: 0, qtyC: 0, rows: [] }
     group[`qty${result.grade}`] += Number(result.qty || 0)
     group.rows.push(result)
     groups.set(key, group)
@@ -429,7 +461,14 @@ export default function RegularReQcWorkflow({ view = 'queue', source = 'regular'
             <span>SKU / Item</span>
             <input className={styles.queueSelect} type="search" value={search} onChange={(event) => { setSearch(event.target.value); setSelectedProductKey(''); setSelectedSizeKey('') }} placeholder="Search SKU or item name" />
           </label>
-          <div className={styles.queueSelectors}>
+          <div className={`${styles.queueSelectors} ${!isArklineLoan ? styles.queueSelectorsWithBrand : ''}`}>
+            {!isArklineLoan ? <label className={styles.queueField}>
+              <span>Brand</span>
+              <select className={styles.queueSelect} value={brandFilter} onChange={(event) => { setBrandFilter(event.target.value); setSelectedProductKey(''); setSelectedSizeKey('') }}>
+                <option value="">All brands</option>
+                {queueBrandOptions.map((code) => <option key={code} value={code}>{brandNameByCode.get(code) || (code.startsWith('UNMAPPED:') ? `Unmapped (${code.slice(9)})` : code)}</option>)}
+              </select>
+            </label> : null}
             <label className={styles.queueField}>
               <span>Product</span>
               <select className={styles.queueSelect} value={selectedProduct ? selectedProductKey : ''} onChange={(event) => { setSelectedProductKey(event.target.value); setSelectedSizeKey('') }}>
@@ -501,8 +540,9 @@ export default function RegularReQcWorkflow({ view = 'queue', source = 'regular'
       {!loading && view === 'results' ? (
         <section className={styles.resultsSection}>
           {!hideFilters ? <div className={styles.resultFilters}>
-            <label style={summaryStyles.field}><span style={summaryStyles.label}>SKU / Item</span><input style={summaryStyles.input} type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search SKU or item name" /></label>
-            <label style={summaryStyles.field}><span style={summaryStyles.label}>Size</span><select style={summaryStyles.select} value={sizeFilter} onChange={(event) => setSizeFilter(event.target.value)}><option value="">All sizes</option>{sizeOptionsForResults.map((size) => <option key={size} value={size.toUpperCase()}>{size}</option>)}</select></label>
+            <label style={summaryStyles.field}><span style={summaryStyles.label}>SKU / Item</span><input style={summaryStyles.input} type="search" value={search} onChange={(event) => { setSearch(event.target.value); setSelectedReviewIds([]) }} placeholder="Search SKU or item name" /></label>
+            <label style={summaryStyles.field}><span style={summaryStyles.label}>Brand</span><select style={summaryStyles.select} value={brandFilter} onChange={(event) => { setBrandFilter(event.target.value); setSelectedReviewIds([]) }}><option value="">All brands</option>{brandOptionsForResults.map((code) => <option key={code} value={code}>{brandNameByCode.get(code) || (code.startsWith('UNMAPPED:') ? `Unmapped (${code.slice(9)})` : code)}</option>)}</select></label>
+            <label style={summaryStyles.field}><span style={summaryStyles.label}>Size</span><select style={summaryStyles.select} value={sizeFilter} onChange={(event) => { setSizeFilter(event.target.value); setSelectedReviewIds([]) }}><option value="">All sizes</option>{sizeOptionsForResults.map((size) => <option key={size} value={size.toUpperCase()}>{size}</option>)}</select></label>
           </div> : null}
           <div style={summaryStyles.summaryTabs} className={styles.resultTabs}>
             <div style={summaryStyles.summaryTabList} className={styles.resultTabList} role="tablist" aria-label={isArklineLoan ? 'Arkline loan Re-QC views' : 'Re-QC Reguler views'}>

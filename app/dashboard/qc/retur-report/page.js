@@ -106,7 +106,7 @@ async function loadArklineReturnData(supabase) {
     supabase.from('arkline_qc_return_batch_lines').select('*'),
     supabase
       .from('arkline_po_item_receipts')
-      .select('source_return_batch_id, source_return_batch_line_id, size, received_qty')
+      .select('id, source_return_batch_id, source_return_batch_line_id, receipt_group_id, size, received_qty, receive_date, notes')
       .eq('receipt_type', 'REWORK_RETURN'),
     supabase
       .from('arkline_qc_return_size_corrections')
@@ -279,6 +279,36 @@ async function loadArklineReturnData(supabase) {
     ].filter(Boolean))))
   })
 
+  const receiptGroupsByBatch = new Map()
+  const receiptRowsByGroup = new Map()
+  ;(receiptResult.data || []).forEach((receipt) => {
+    const batchId = String(receipt.source_return_batch_id || '')
+    const groupId = String(receipt.receipt_group_id || '')
+    if (!batchId || !groupId) return
+    const group = receiptRowsByGroup.get(groupId) || {
+      id: groupId,
+      batchId,
+      receiveDate: receipt.receive_date,
+      totalQty: 0,
+      notes: receipt.notes || '',
+      rows: [],
+    }
+    const correction = (correctionResult.data || []).find((item) => String(item.return_batch_id) === batchId && String(item.from_size || '').trim().toUpperCase() === String(receipt.size || '').trim().toUpperCase())
+    group.totalQty += Number(receipt.received_qty || 0)
+    group.rows.push({
+      id: receipt.source_return_batch_line_id || receipt.id,
+      fromSize: correction?.from_size || receipt.size || 'No size',
+      toSize: receipt.size || 'No size',
+      isCorrection: Boolean(correction && String(correction.from_size || '').trim().toUpperCase() !== String(receipt.size || '').trim().toUpperCase()),
+      receivedQty: Number(receipt.received_qty || 0),
+      correctionNotes: correction?.notes || '',
+    })
+    receiptRowsByGroup.set(groupId, group)
+  })
+  receiptRowsByGroup.forEach((group) => {
+    receiptGroupsByBatch.set(group.batchId, [...(receiptGroupsByBatch.get(group.batchId) || []), group])
+  })
+
   const batches = (batchResult.data || []).map((batch) => ({
     id: batch.id,
     returnNumber: batch.return_number,
@@ -294,6 +324,7 @@ async function loadArklineReturnData(supabase) {
     shortQty: Number(batch.short_qty || 0),
     status: batch.status,
     lines: linesByBatch.get(String(batch.id)) || [],
+    receiptGroups: (receiptGroupsByBatch.get(String(batch.id)) || []).sort((a, b) => String(a.receiveDate).localeCompare(String(b.receiveDate))),
     sizeOptions: Array.from(new Set([
       ...(sizeOptionsByPoItem.get(String(batch.arkline_po_item_id)) || []),
       ...((linesByBatch.get(String(batch.id)) || []).map((line) => line.size).filter(Boolean)),

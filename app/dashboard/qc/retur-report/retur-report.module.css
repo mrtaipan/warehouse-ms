@@ -664,7 +664,155 @@
 }
 
 .progressFilterGrid {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.table.progressTable {
+  min-width: 0;
+  table-layout: fixed;
+}
+
+@media (max-width: 900px) {
+  .table.progressTable {
+    min-width: 860px;
+  }
+}
+
+.progressTable th:nth-child(1) { width: 16%; }
+.progressTable th:nth-child(2) { width: 17%; }
+.progressTable th:nth-child(3) { width: 25%; }
+.progressTable th:nth-child(4) { width: 7%; }
+.progressTable th:nth-child(5) { width: 8%; }
+.progressTable th:nth-child(6) { width: 7%; }
+.progressTable th:nth-child(7) { width: 5%; }
+.progressTable th:nth-child(8) { width: 15%; }
+
+.progressTable td {
+  overflow-wrap: anywhere;
+}
+
+.progressPo {
+  overflow-wrap: anywhere;
+}
+
+.progressReturnNumber {
+  color: #111827 !important;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.progressProductName {
+  display: block;
+  color: #111827;
+  font-weight: 650;
+}
+
+.progressSku {
+  display: block;
+  margin-top: 3px;
+  color: #64748b;
+}
+
+.progressModalTimeline {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.progressActions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  padding-left: 8px;
+}
+
+.progressActionCell {
+  text-align: left !important;
+  white-space: nowrap;
+}
+
+.progressTable th.progressActionCell {
+  text-align: center !important;
+}
+
+.progressStatusCell {
+  text-align: center;
+}
+
+.progressStatusSymbol {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: middle;
+}
+
+.progressStatusSent { color: #2563eb; }
+.progressStatusPartial { color: #ea580c; }
+.progressStatusComplete { color: #15803d; }
+.progressStatusShort { color: #9f1239; }
+
+.progressLegend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  margin-top: 18px;
+  color: #475569;
+  font-size: 12px;
+}
+
+.progressLegend + .tableWrap {
+  margin-top: 8px;
+}
+
+.progressLegendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.progressIconButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #fff;
+  color: #334155;
+  cursor: pointer;
+}
+
+.progressIconButton:hover:not(:disabled) {
+  border-color: #0f766e;
+  color: #0f766e;
+}
+
+.progressIconButton:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.progressDeleteButton {
+  border-color: #e8cbd2;
+  color: #7f1d3a;
+}
+
+.progressDeleteButton:hover:not(:disabled) {
+  border-color: #7f1d3a;
+  color: #7f1d3a;
 }
 
 .tableWrap {
@@ -1206,6 +1354,71 @@
   border: 1px solid #e2e8f0;
   border-radius: 14px;
   background: #fff;
+}
+
+.progressDetailToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: #334155;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.progressDetailToggle:hover {
+  color: #0f766e;
+}
+
+.progressDetailMeta {
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.progressDetailModal {
+  width: min(640px, calc(100vw - 32px));
+  max-height: min(84vh, 760px);
+  overflow-y: auto;
+}
+
+.progressSizeTableWrap {
+  overflow-x: auto;
+  margin-top: 8px;
+}
+
+.progressSizeTable {
+  width: 100%;
+  border-collapse: collapse;
+  background: #fff;
+  font-size: 13px;
+}
+
+.progressSizeTable th,
+.progressSizeTable td {
+  padding: 9px 10px;
+  border-bottom: 1px solid #e2e8f0;
+  text-align: center;
+  vertical-align: middle;
+  font-variant-numeric: tabular-nums;
+}
+
+.progressSizeTable th {
+  color: #475569;
+  font-size: 11px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.progressSizeTable tfoot th {
+  border-top: 2px solid #cbd5e1;
+  background: #f8fafc;
+  color: #111827;
+  font-size: 13px;
 }
 
 .batchTitle {

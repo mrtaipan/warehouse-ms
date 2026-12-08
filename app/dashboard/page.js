@@ -947,6 +947,24 @@ export default async function DashboardPage({ searchParams }) {
   if (packagingReorderAnnouncement && role === 'leader' && !storageAccess.location) {
     packagingReorderAnnouncement.href = null
   }
+  const stockOpnameResult = storageAccess.stockOpname
+    ? await supabase.rpc('stock_opname_summaries', { p_limit: 30 })
+    : null
+  const stockOpnameAnnouncements = stockOpnameResult && !stockOpnameResult.error
+    ? (stockOpnameResult.data || [])
+        .filter((item) => ['IN_PROGRESS', 'REVIEW'].includes(item.status)
+          || (item.status === 'POSTED' && item.posted_at && getJakartaTodayDateString(new Date(item.posted_at)) === todayDate))
+        .map((item) => ({
+          id: `stock-opname-${item.id}`,
+          title: `Arkline SO-${String(item.id).padStart(5, '0')} · ${item.scope}`,
+          message: item.status === 'POSTED'
+            ? `Posted today. ${item.difference_items} differing item(s); +${item.added_qty} / -${item.removed_qty} pcs.`
+            : `${item.completed_locations}/${item.location_count} locations (${item.location_count ? Math.round(item.completed_locations / item.location_count * 100) : 0}%) · ${item.counted_items}/${item.item_count} items counted. Current difference: +${item.added_qty} / -${item.removed_qty} pcs.`,
+          dateLabel: item.status === 'POSTED' ? 'Stock Opname Posted' : 'Stock Opname In Progress',
+          href: '/dashboard/storage/overview?mode=stock-opname',
+          linkLabel: 'View Stock Opname',
+        }))
+    : []
   const { data: announcementRows } = await adminSupabase
     .from('dir_user_profiles')
     .select('id, authenticated_id, display_name, email, birthdate, resign_date, "group", role')
@@ -1041,6 +1059,7 @@ export default async function DashboardPage({ searchParams }) {
       }]
     : []
   const newsAnnouncements = [
+    ...stockOpnameAnnouncements,
     ...(packagingReorderAnnouncement ? [packagingReorderAnnouncement] : []),
     ...activeBroadcasts, ...birthdayClaimReminder, ...birthdayGiftAnnouncements, ...birthdayReminderAnnouncements,
   ]
@@ -1107,7 +1126,7 @@ export default async function DashboardPage({ searchParams }) {
                     {item.title}
                   </strong>
                   <p className={styles.insightNote}>{item.message || 'No Announcement'}</p>
-                  {item.href ? <Link href={item.href} className={styles.insightLink}>View Packaging Supplies</Link> : null}
+                  {item.href ? <Link href={item.href} className={styles.insightLink}>{item.linkLabel || 'View Packaging Supplies'}</Link> : null}
                   {item.canClaimGift ? <BirthdayGiftClaimAction /> : null}
                 </div>
               ))
@@ -1184,7 +1203,7 @@ export default async function DashboardPage({ searchParams }) {
                       {item.title}
                     </strong>
                     <p className={styles.insightNote}>{item.message || 'No Announcement'}</p>
-                    {item.href ? <Link href={item.href} className={styles.insightLink}>View Packaging Supplies</Link> : null}
+                    {item.href ? <Link href={item.href} className={styles.insightLink}>{item.linkLabel || 'View Packaging Supplies'}</Link> : null}
                     {item.canClaimGift ? <BirthdayGiftClaimAction /> : null}
                   </div>
                 ))

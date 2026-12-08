@@ -9,6 +9,7 @@ import { ADMIN_EMAIL, getRoleLockedGroup, getStorageFeatureAccess, resolveRole }
 import { getRolePermissionCodes } from '@/utils/role-permissions'
 import { getProfileByAuthenticatedUser } from '@/utils/user-profiles'
 import { useRealtimeRefresh } from '@/utils/supabase/use-realtime-refresh'
+import { createStorageMovementGroupResolver } from '@/utils/storage-movement-group.mjs'
 import ProductDirectoryClient from '../daftar-barang/product-directory-client'
 import ShelvingUploadClient from '../shelving-upload-client'
 import ArklineRejectionStoragePanel from '@/components/arkline-rejection-storage-panel'
@@ -16,6 +17,7 @@ import WarehouseLoansClient, { WarehouseLoanQueueReturns } from '@/components/wa
 import PackagingSuppliesClient from '@/components/packaging-supplies-client'
 import StorageLocationGuide, { StorageLocationHelpButton } from '@/components/storage-location-guide'
 import StorageMovementGuide from '@/components/storage-movement-guide'
+import StockOpnameClient from '@/components/stock-opname-client'
 import storageGuideStyles from '@/components/storage-location-guide.module.css'
 import RejectStorageRelease, { getReleasedQtyBySource, loadRejectStorageOutbounds } from '@/components/reject-storage-release'
 import rejectReleaseStyles from '@/components/reject-storage-release.module.css'
@@ -37,7 +39,7 @@ const TEMPORARY_SALES_SELECT_COLUMNS = 'id, source_warehouse_storage_id, source_
 const TEMPORARY_SALES_LEGACY_SELECT_COLUMNS = 'id, source_warehouse_storage_id, source_pl_packing_item_id, source_variant_code, sku_id, item_name, size, group_code, source_location_label, qty_in_area, status, entered_at, due_at, created_by, created_at, updated_at'
 const STORAGE_BUNDLE_SELECT_COLUMNS = 'id, bundle_code, bundle_name, bundle_unit_qty, storing_type, is_size_dependent, status'
 const STORAGE_BUNDLE_COMPONENT_SELECT_COLUMNS = 'id, bundle_id, sku, product_name, size_label, allocated_qty'
-const STORAGE_MOVEMENT_SELECT_COLUMNS = 'id, warehouse_storage_id, temporary_sales_item_id, movement_type, qty, from_location_label, to_location_label, item_name, size, sku_id, created_by, created_at'
+const STORAGE_MOVEMENT_SELECT_COLUMNS = 'id, warehouse_storage_id, temporary_sales_item_id, movement_type, qty, from_location_label, to_location_label, item_name, size, sku_id, created_by, created_at, temporary_item:warehouse_temporary_sales_items(group_code)'
 const PUTAWAY_QUEUE_SELECT_COLUMNS = 'id, restock_request_id, source_storage_id, source_location_label, source_pl_packing_item_id, sku_id, source_variant_code, item_name, size, group_code, qty, target_rack_location_id, status, notes, created_at, created_by, stored_at, stored_by'
 const WAREHOUSE_STORAGE_BASE_SELECT_COLUMNS = 'id, rack_location_id, source_pl_packing_item_id, source_variant_code, sku_id, item_name, size, qty, notes, created_at, updated_at'
 const WAREHOUSE_STORAGE_CATEGORY_SELECT_COLUMNS = `${WAREHOUSE_STORAGE_BASE_SELECT_COLUMNS}, category_id`
@@ -509,6 +511,9 @@ function getQueueItemName(row = {}) {
 }
 
 function getQueueKoliLabel(row = {}) {
+  if (row.package_type === 'ARKLINE_RE_QC') {
+    return `Arkline Re-QC A / ${row.return_number || row.po_id || 'Return'} / ${row.size_label || row.items?.[0]?.size_label || '-'}`
+  }
   if (row.package_type === 'RE_QC') {
     return 'Re-QC Grade A'
   }
@@ -981,6 +986,36 @@ async function fetchAllStorageQueueRows() {
     resultOffset += BATCH_SIZE
   }
 
+  for (let offset = 0; ; offset += BATCH_SIZE) {
+    const { data, error } = await supabase
+      .from('arkline_reqc_grade_a_queue')
+      .select('id, finalization_id, size, qty, created_at, finalization:finalization_id (receipt_group_id, po_id, sku_induk, model_name, finalized_by, finalized_at, return_batch:return_batch_id (return_number))')
+      .eq('status', 'STORAGE_QUEUE')
+      .order('created_at', { ascending: false })
+      .range(offset, offset + BATCH_SIZE - 1)
+
+    if (error) throw error
+    allRows.push(...(data || []).map((line) => ({
+      id: `arkline-reqc-${line.id}`,
+      arkline_reqc_queue_id: line.id,
+      inbound_id: null,
+      packing_group_key: `ARKLINE_REQC::${line.id}`,
+      storing_type: 'ARKLINE',
+      package_type: 'ARKLINE_RE_QC',
+      brand_code: 'ARKLINE',
+      source_variant_code: line.finalization?.sku_induk || '',
+      pl_name: line.finalization?.model_name || 'Arkline Re-QC item',
+      size_label: line.size,
+      qty: line.qty,
+      packed_by: line.finalization?.finalized_by || '',
+      return_number: line.finalization?.return_batch?.return_number || '',
+      po_id: line.finalization?.po_id || '',
+      storage_status: 'queued',
+      created_at: line.finalization?.finalized_at || line.created_at,
+    })))
+    if (!data || data.length < BATCH_SIZE) break
+  }
+
   const loanedByPl = new Map()
   for (let offset = 0; ; offset += BATCH_SIZE) {
     const { data, error: loanError } = await supabase.rpc('warehouse_loan_pl_issued_quantities')
@@ -1161,6 +1196,9 @@ const EMPTY_STORAGE_ACCESS = {
   pickHistory: false,
   canReverseRestock: false,
   movementHistory: false,
+  stockOpname: false,
+  stockOpnameCount: false,
+  stockOpnamePost: false,
   productDirectory: false,
   productDirectoryAdd: false,
   productDirectoryEdit: false,
@@ -1279,7 +1317,7 @@ export default function StorageOverviewPage() {
   const initialRejectStorageSource = searchParams.get('source') === 'arkline' ? 'arkline' : 'regular'
   const initialListMode = initialMode === 'queueing-area' ? 'queue'
     : initialMode === 'temporary-area' ? 'temporary-sales'
-      : ['history', 'movement-history', 'queue', 'temporary-sales', 'temporary-retur', 'putaway-queue', 'product-directory', 'reject-storage', 'loans', 'packaging-supplies'].includes(initialMode) ? initialMode : 'stock'
+      : ['history', 'movement-history', 'queue', 'temporary-sales', 'temporary-retur', 'putaway-queue', 'product-directory', 'stock-opname', 'reject-storage', 'loans', 'packaging-supplies'].includes(initialMode) ? initialMode : 'stock'
   const initialRegisterOpen = searchParams.get('register') === '1'
   const initialLoanRequestOpen = searchParams.get('action') === 'new-loan'
   const initialProductSearch = String(searchParams.get('q') || searchParams.get('search') || '').trim().toUpperCase()
@@ -1404,6 +1442,7 @@ export default function StorageOverviewPage() {
   const [brandLookupSearch, setBrandLookupSearch] = useState('')
   const [historyPickerFilter, setHistoryPickerFilter] = useState('')
   const [movementTypeFilter, setMovementTypeFilter] = useState('')
+  const [movementGroupFilter, setMovementGroupFilter] = useState('')
   const [showStorageMovementGuide, setShowStorageMovementGuide] = useState(false)
   const [queueFilters, setQueueFilters] = useState({
     group: '',
@@ -1832,17 +1871,19 @@ export default function StorageOverviewPage() {
             ].filter(Boolean)
           : [[mode, label]]),
       ...storageHistoryTabItems,
+      storageAccess.stockOpname ? ['stock-opname', 'Stock Opname'] : null,
       storageAccess.productDirectory ? ['product-directory', 'Product Directory'] : null,
     ].filter(Boolean),
-    [storageAccess.productDirectory, storageAccess.shelvingQueue, storageAccess.storageQueue, storageAccess.tempReturKeeping, storageAccess.tempSales, storageHistoryTabItems, storageLocationTabItems]
+    [storageAccess.productDirectory, storageAccess.stockOpname, storageAccess.shelvingQueue, storageAccess.storageQueue, storageAccess.tempReturKeeping, storageAccess.tempSales, storageHistoryTabItems, storageLocationTabItems]
   )
   const storagePrimaryTabItems = useMemo(
     () => [
       storageLocationTabItems.length > 0 ? ['storage-location', 'Storage Location'] : null,
       storageHistoryTabItems.length > 0 ? ['storage-history', 'Storage History'] : null,
+      storageAccess.stockOpname ? ['stock-opname', 'Stock Opname'] : null,
       storageAccess.productDirectory ? ['product-directory', 'Product Directory'] : null,
     ].filter(Boolean),
-    [storageAccess.productDirectory, storageHistoryTabItems.length, storageLocationTabItems.length]
+    [storageAccess.productDirectory, storageAccess.stockOpname, storageHistoryTabItems.length, storageLocationTabItems.length]
   )
 
   const visibleListMode = storageTabItems.some(([mode]) => mode === activeListMode)
@@ -2388,6 +2429,9 @@ export default function StorageOverviewPage() {
           storing_type: row.storing_type,
           package_type: row.package_type,
           brand_code: row.brand_code,
+          return_number: row.return_number,
+          po_id: row.po_id,
+          size_label: row.size_label,
           koli_sequence: row.koli_sequence,
           created_at: row.created_at,
           packed_by: row.packed_by,
@@ -2536,9 +2580,18 @@ export default function StorageOverviewPage() {
 
     return true
   })
+  const resolveMovementGroup = useMemo(
+    () => createStorageMovementGroupResolver(rackLocations, storageEntries, temporarySalesRows),
+    [rackLocations, storageEntries, temporarySalesRows]
+  )
   const filteredMovementRows = storageMovementRows.filter((entry) => {
     const normalizedMovementFilter = normalizeFilterValue(movementTypeFilter)
     if (normalizedMovementFilter && normalizeFilterValue(entry.movement_type) !== normalizedMovementFilter) {
+      return false
+    }
+
+    const normalizedGroupFilter = lockedStorageGroup || normalizeFilterValue(movementGroupFilter)
+    if (normalizedGroupFilter && resolveMovementGroup(entry) !== normalizedGroupFilter) {
       return false
     }
 
@@ -4105,8 +4158,8 @@ export default function StorageOverviewPage() {
       return
     }
 
-    if (new Set(selectedQueueEntries.map((entry) => entry.package_type === 'RE_QC' ? 'RE_QC' : 'PL')).size > 1) {
-      setError('Select PL and Re-QC items separately.')
+    if (new Set(selectedQueueEntries.map((entry) => entry.package_type || 'PL')).size > 1) {
+      setError('Select PL, Reguler Re-QC, and Arkline Re-QC items separately.')
       return
     }
 
@@ -5662,6 +5715,32 @@ export default function StorageOverviewPage() {
     }
 
     const storedBy = await getCurrentUserEmail()
+    const arklineReqcItems = queueItems.filter((item) => item.arkline_reqc_queue_id)
+    if (arklineReqcItems.length) {
+      if (arklineReqcItems.length !== queueItems.length) {
+        setQueueModalError('Store Arkline Re-QC items separately.')
+        setStoringQueue(false)
+        return
+      }
+
+      const { error: arklineReqcError } = await supabase.rpc('store_arkline_reqc_grade_a', {
+        p_queue_ids: arklineReqcItems.map((item) => item.arkline_reqc_queue_id),
+        p_rack_location_id: selectedQueueLocation.id,
+        p_notes: queueForm.notes.trim() || null,
+      })
+      if (arklineReqcError) {
+        setQueueModalError(arklineReqcError.message)
+        setStoringQueue(false)
+        return
+      }
+
+      await refreshInventoryData({ forceStorage: true })
+      setSelectedQueueKeys((current) => current.filter((key) => !queueEntries.some((entry) => String(entry.key) === String(key))))
+      setSuccess(`${arklineReqcItems.length} Arkline Re-QC Grade A item(s) stored successfully.`)
+      setStoringQueue(false)
+      closeQueueModal()
+      return
+    }
     const reqcItems = queueItems.filter((item) => item.reqc_result_id)
     if (reqcItems.length) {
       if (reqcItems.length !== queueItems.length) {
@@ -6541,6 +6620,8 @@ export default function StorageOverviewPage() {
             canManage={canManageProductDirectory}
             lockedGroup={lockedStorageGroup}
           />
+        ) : visibleListMode === 'stock-opname' ? (
+          <StockOpnameClient canCount={Boolean(storageAccess.stockOpnameCount)} canPost={Boolean(storageAccess.stockOpnamePost)} currentUserId={storageAccess.currentUserId} onStockChanged={() => refreshInventoryData({ forceStorage: true })} />
         ) : visibleListMode === 'loans' ? (
           <WarehouseLoansClient
             currentUserId={storageAccess.currentUserId}
@@ -6693,6 +6774,7 @@ export default function StorageOverviewPage() {
         <div
           style={{
             ...styles.searchToolbar,
+            ...(visibleListMode === 'movement-history' ? styles.movementHistorySearchToolbar : {}),
             ...(['queue', 'putaway-queue'].includes(visibleListMode) ? styles.queueAreaSearchToolbar : {}),
             ...(visibleListMode === 'stock'
               ? stockViewMode === 'quantity'
@@ -6713,9 +6795,10 @@ export default function StorageOverviewPage() {
                   ? styles.mobileStockSearchToolbarCompact
                   : styles.searchToolbarCompact
               : {}),
+            ...(isCompactLayout && visibleListMode === 'movement-history' ? styles.movementHistorySearchToolbarCompact : {}),
           }}
         >
-          <div style={visibleListMode === 'stock' && isCompactLayout ? styles.mobileProductSearchField : ['queue', 'putaway-queue'].includes(visibleListMode) && isCompactLayout ? styles.queueAreaMobileSearchField : styles.field}>
+          <div style={visibleListMode === 'movement-history' && isCompactLayout ? { ...styles.field, ...styles.movementHistorySearchFieldCompact } : visibleListMode === 'stock' && isCompactLayout ? styles.mobileProductSearchField : ['queue', 'putaway-queue'].includes(visibleListMode) && isCompactLayout ? styles.queueAreaMobileSearchField : styles.field}>
             <div style={styles.searchLabelRow}>
               <label style={styles.label}>Search</label>
               {visibleListMode === 'stock' ? (
@@ -6961,26 +7044,21 @@ export default function StorageOverviewPage() {
               </button>
             </div>
           ) : null}
-          {['history', 'movement-history'].includes(visibleListMode) ? (
-            <div style={styles.toolbarIconField}>
-              <button
-                type="button"
-              onClick={() => {
-                  setProductSearch('')
-                  setHistoryPickerFilter('')
-                  setMovementTypeFilter('')
-                }}
-                style={styles.iconResetButton}
-                title="Clear Search"
-                aria-label="Clear Search"
+          {visibleListMode === 'movement-history' ? (
+            <div style={styles.field}>
+              <label htmlFor="storage-movement-group-filter" style={styles.label}>Group</label>
+              <select
+                id="storage-movement-group-filter"
+                value={lockedStorageGroup || movementGroupFilter}
+                onChange={(event) => setMovementGroupFilter(event.target.value)}
+                disabled={Boolean(lockedStorageGroup)}
+                style={styles.select}
               >
-                <svg viewBox="0 0 24 24" style={styles.resetIcon} aria-hidden="true">
-                  <path d="M3 12a9 9 0 0 1 15.4-6.4L21 8" />
-                  <path d="M21 3v5h-5" />
-                  <path d="M21 12a9 9 0 0 1-15.4 6.4L3 16" />
-                  <path d="M3 21v-5h5" />
-                </svg>
-              </button>
+                {!lockedStorageGroup ? <option value="">All groups</option> : null}
+                {(lockedStorageGroup ? [lockedStorageGroup] : STORAGE_GROUP_FILTERS).map((groupCode) => (
+                  <option key={groupCode} value={groupCode}>{groupCode}</option>
+                ))}
+              </select>
             </div>
           ) : null}
           {visibleListMode === 'movement-history' ? (
@@ -7007,6 +7085,29 @@ export default function StorageOverviewPage() {
                   <option key={movementType} value={movementType}>{movementType.replaceAll('_', ' ')}</option>
                 ))}
               </select>
+            </div>
+          ) : null}
+          {['history', 'movement-history'].includes(visibleListMode) ? (
+            <div style={visibleListMode === 'movement-history' ? styles.movementHistoryResetField : styles.toolbarIconField}>
+              <button
+                type="button"
+                onClick={() => {
+                  setProductSearch('')
+                  setHistoryPickerFilter('')
+                  setMovementTypeFilter('')
+                  setMovementGroupFilter('')
+                }}
+                style={styles.iconResetButton}
+                title="Reset filters"
+                aria-label="Reset filters"
+              >
+                <svg viewBox="0 0 24 24" style={styles.resetIcon} aria-hidden="true">
+                  <path d="M3 12a9 9 0 0 1 15.4-6.4L21 8" />
+                  <path d="M21 3v5h-5" />
+                  <path d="M21 12a9 9 0 0 1-15.4 6.4L3 16" />
+                  <path d="M3 21v-5h5" />
+                </svg>
+              </button>
             </div>
           ) : null}
         </div>
@@ -7916,7 +8017,7 @@ export default function StorageOverviewPage() {
         ) : null}
         {visibleListMode === 'movement-history' ? filteredMovementRows.length === 0 ? (
           <div style={styles.emptyState}>
-            <p style={{ margin: 0 }}>No storage movement history found for that product.</p>
+            <p style={{ margin: 0 }}>No storage movement history found for the selected filters.</p>
           </div>
         ) : (
           <div style={styles.tableWrap}>
@@ -8672,7 +8773,7 @@ export default function StorageOverviewPage() {
               <span style={styles.selectedLocationLabel}>
                 {queueModalEntries.length > 1
                   ? `${queueModalEntries.length} Koli Selected`
-                  : `${queueModalEntry.package_type === 'RE_QC' ? 'Re-QC' : inboundById.get(Number(queueModalEntry.inbound_id))?.grn_number || 'PL Item'} / ${getQueueKoliLabel(queueModalEntry)}`}
+                  : `${queueModalEntry.package_type === 'ARKLINE_RE_QC' ? 'Arkline Re-QC' : queueModalEntry.package_type === 'RE_QC' ? 'Re-QC' : inboundById.get(Number(queueModalEntry.inbound_id))?.grn_number || 'PL Item'} / ${getQueueKoliLabel(queueModalEntry)}`}
               </span>
               <strong style={styles.selectedLocationValue}>
                 {queueModalEntries.length > 1
@@ -8699,7 +8800,7 @@ export default function StorageOverviewPage() {
                 {queueModalEntries.map((entry) => (
                   <div key={entry.key} style={styles.queueConfirmGroup}>
                     <span style={styles.selectedLocationLabel}>
-                      {entry.package_type === 'RE_QC' ? 'Re-QC' : inboundById.get(Number(entry.inbound_id))?.grn_number || 'PL Item'} / {getQueueKoliLabel(entry)}
+                      {entry.package_type === 'ARKLINE_RE_QC' ? 'Arkline Re-QC' : entry.package_type === 'RE_QC' ? 'Re-QC' : inboundById.get(Number(entry.inbound_id))?.grn_number || 'PL Item'} / {getQueueKoliLabel(entry)}
                     </span>
                     {entry.items.map((item) => (
                       <div key={item.id} style={styles.queueConfirmRow}>
@@ -10820,6 +10921,16 @@ const styles = {
   searchToolbarCompact: {
     gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))',
   },
+  movementHistorySearchToolbar: {
+    gridTemplateColumns: 'minmax(220px, 1fr) minmax(140px, 180px) minmax(170px, 220px) 44px',
+  },
+  movementHistorySearchToolbarCompact: {
+    gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) 44px',
+    gap: '8px',
+  },
+  movementHistorySearchFieldCompact: {
+    gridColumn: '1 / -1',
+  },
   queueAreaSearchToolbar: {
     gridTemplateColumns: 'minmax(220px, 1fr) minmax(170px, 220px) auto',
     gap: '12px',
@@ -10974,6 +11085,12 @@ const styles = {
     minHeight: '44px',
     minWidth: 0,
     marginLeft: '-4px',
+  },
+  movementHistoryResetField: {
+    display: 'flex',
+    alignItems: 'flex-end',
+    justifyContent: 'flex-end',
+    minHeight: '44px',
   },
   rejectToolbarActionField: {
     display: 'flex',

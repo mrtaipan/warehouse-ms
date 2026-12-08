@@ -2121,7 +2121,7 @@ export default function ArklineProgressOverviewPage() {
   const searchParams = useSearchParams()
   const isExternalView = role === 'external'
   const canOpenKanbanDetail = isExternalView || role === 'admin' || access.progressKanbanAdd || access.progressKanbanEdit
-  const canOpenMaterialProgressDetail = isExternalView || role === 'admin' || access.progressOverview || access.progressKanbanAdd || access.progressKanbanEdit
+  const canOpenMaterialProgressDetail = isExternalView || role === 'admin' || access.progressMaterials || access.progressKanbanAdd || access.progressKanbanEdit
   const requestedPoId = String(searchParams.get('po') || '').trim().toUpperCase()
   const [view, setView] = useState('')
   const [monthDate, setMonthDate] = useState(() => new Date())
@@ -2227,17 +2227,18 @@ export default function ArklineProgressOverviewPage() {
 
     setView((current) => {
       if (current === 'kanban' && access.progressKanban) return current
+      if (current === 'materials' && access.progressMaterials) return current
       if (current === 'calendar' && access.progressCalendar) return current
       if (current === 'products' && access.progressProducts) return current
-      if (current === 'inventory' && access.progressProducts) return current
-      if (current === 'materials' && access.progressOverview) return current
+      if (current === 'inventory' && access.progressInventory) return current
       if (access.progressKanban) return 'kanban'
+      if (access.progressMaterials) return 'materials'
       if (access.progressCalendar) return 'calendar'
       if (access.progressProducts) return 'products'
-      if (access.progressOverview) return 'materials'
-      return 'calendar'
+      if (access.progressInventory) return 'inventory'
+      return current
     })
-  }, [access.progressCalendar, access.progressKanban, access.progressOverview, access.progressProducts, accessLoading, isExternalView])
+  }, [access.progressCalendar, access.progressInventory, access.progressKanban, access.progressMaterials, access.progressProducts, accessLoading, isExternalView])
 
   useEffect(() => {
     void refreshRows()
@@ -5408,14 +5409,14 @@ export default function ArklineProgressOverviewPage() {
                 <button
                   type="button"
                   aria-label="Production progress"
-                  data-view-label="Production Progress"
+                  data-view-label="Kanban"
                   className={`${styles.segmentButton} ${view === 'kanban' ? styles.segmentButtonActive : ''}`.trim()}
                   onClick={() => setView('kanban')}
                 >
                   <KanbanIcon />
                 </button>
                 ) : null}
-                <button
+                {access.progressMaterials ? <button
                   type="button"
                   aria-label="Material progress view"
                   data-view-label="Material Progress"
@@ -5423,8 +5424,8 @@ export default function ArklineProgressOverviewPage() {
                   onClick={() => setView('materials')}
                 >
                   <MaterialStackIcon />
-                </button>
-                <button
+                </button> : null}
+                {access.progressCalendar ? <button
                   type="button"
                   aria-label="Calendar view"
                   data-view-label="Calendar View"
@@ -5432,8 +5433,8 @@ export default function ArklineProgressOverviewPage() {
                   onClick={() => setView('calendar')}
                 >
                   <CalendarIcon />
-                </button>
-                <button
+                </button> : null}
+                {access.progressProducts ? <button
                   type="button"
                   aria-label="Product snapshot view"
                   data-view-label="Product Snapshot"
@@ -5441,8 +5442,8 @@ export default function ArklineProgressOverviewPage() {
                   onClick={() => setView('products')}
                 >
                   <ProductListIcon />
-                </button>
-                {access.progressProducts ? (
+                </button> : null}
+                {access.progressInventory ? (
                   <button
                     type="button"
                     aria-label="Inventory snapshot view"
