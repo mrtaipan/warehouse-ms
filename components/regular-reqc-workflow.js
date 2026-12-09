@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { createClient } from '@/utils/supabase/browser'
 import { getRolesForPermissionCode } from '@/utils/role-permissions'
-import { buildRegularReQcSizeBreakdown, getPopulatedReQcGrades } from '@/utils/regular-reqc-print-summary.mjs'
+import { buildRegularReQcSizeBreakdown, buildRegularReQcSizeMatrix, getPopulatedReQcGrades } from '@/utils/regular-reqc-print-summary.mjs'
 import styles from './regular-reqc-workflow.module.css'
 
 const supabase = createClient()
@@ -412,11 +412,16 @@ export default function RegularReQcWorkflow({ view = 'queue', source = 'regular'
     </tr>`).join('')
     const sizeBreakdown = buildRegularReQcSizeBreakdown(printableGroups, queueById)
     const sizeSections = getPopulatedReQcGrades(sizeBreakdown).map(({ grade, rows: gradeRows, total: gradeTotal }) => {
-      const detailRows = gradeRows.map((row) => `<tr><td>${escapePrintHtml(row.sku)}</td><td>${escapePrintHtml(row.name)}</td><td>${escapePrintHtml(row.size)}</td><td class="qty">${formatQty(row.qty)}</td></tr>`).join('')
+      const matrix = buildRegularReQcSizeMatrix(gradeRows)
+      const detailRows = matrix.rows.map((row) => `<tr>
+        <td class="item-cell">${escapePrintHtml(`${row.sku} | ${row.name}`)}</td>
+        ${matrix.sizes.map((size) => `<td class="qty">${row.sizeQty[size] ? formatQty(row.sizeQty[size]) : '-'}</td>`).join('')}
+        <td class="qty">${formatQty(row.total)}</td>
+      </tr>`).join('')
       return `<section class="size-section"><h2>Grade ${grade}</h2>
-        <table><thead><tr><th>SKU</th><th>Item</th><th>Size</th><th class="qty">Qty</th></tr></thead>
+        <table><thead><tr><th>SKU | Item Name</th>${matrix.sizes.map((size) => `<th class="qty">${escapePrintHtml(size)}</th>`).join('')}<th class="qty">Total</th></tr></thead>
         <tbody>${detailRows}</tbody>
-        <tfoot><tr><td colspan="3">Grade ${grade} Total</td><td class="qty">${formatQty(gradeTotal)}</td></tr></tfoot></table></section>`
+        <tfoot><tr><td>Grade ${grade} Total</td>${matrix.sizes.map((size) => `<td class="qty">${formatQty(matrix.totalsBySize[size])}</td>`).join('')}<td class="qty">${formatQty(gradeTotal)}</td></tr></tfoot></table></section>`
     }).join('')
     printWindow.document.write(`<!doctype html><html><head><title>Reguler Re-QC Result Summary</title><style>
       @page { size: A4; margin: 20mm; }
@@ -437,6 +442,9 @@ export default function RegularReQcWorkflow({ view = 'queue', source = 'regular'
       .size-breakdown > h2 { font-size: 22px; font-weight: 900; margin-bottom: 16px; }
       .size-section { margin-top: 18px; }
       .size-section h2 { break-after: avoid; background: #e8eef4; border-left: 4px solid #41546a; padding: 9px 12px; font-size: 15px; font-weight: 800; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+      .size-section table { table-layout: fixed; }
+      .size-section th:first-child { width: 38%; }
+      .size-section .item-cell { overflow-wrap: anywhere; }
     </style></head><body><header><div class="eyebrow">Quality Control</div><h1>Reguler Re-QC Result Summary</h1>
       <div class="meta">Printed ${escapePrintHtml(printedAt)} WIB · ${printableGroups.length} SKU selected</div></header>
       <table><thead><tr><th>SKU</th><th>Item</th><th class="qty">Grade A</th><th class="qty">Grade B</th><th class="qty">Grade C</th><th class="qty">Total</th></tr></thead>

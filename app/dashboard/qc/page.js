@@ -1,7 +1,7 @@
 'use client'
 
 import Image from 'next/image'
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@/utils/supabase/browser'
 import { ADMIN_EMAIL } from '@/utils/permissions'
 import { useRealtimeRefresh } from '@/utils/supabase/use-realtime-refresh'
@@ -13,6 +13,7 @@ import { getQcProductGroupKey } from '@/utils/qc-product-identity.mjs'
 import { loadProductCatalog, withCurrentProductLabels } from '@/utils/product-catalog-display.mjs'
 import ProductVariantCode from '@/components/product-variant-code'
 import materialAdjustmentStyles from './material-adjustment.module.css'
+import grnDropdownStyles from './retur-report/retur-report.module.css'
 
 const supabase = createClient()
 const QC_GRADE_OPTIONS = ['A', 'B', 'C']
@@ -1879,6 +1880,7 @@ export default function QcDashboardPage() {
   const [sampleSplitError, setSampleSplitError] = useState('')
   const [savingSampleSplit, setSavingSampleSplit] = useState(false)
   const [grnFilter, setGrnFilter] = useState('')
+  const grnDropdownRef = useRef(null)
   const [poFilter, setPoFilter] = useState('')
   const [arklineProductFilter, setArklineProductFilter] = useState('')
   const [brandFilter, setBrandFilter] = useState('')
@@ -2373,6 +2375,40 @@ export default function QcDashboardPage() {
       ),
     [matchesRegularFilterValues, qcItems]
   )
+  const grnOptionGroups = useMemo(() => {
+    if (grnOptions.length <= 20) return []
+    const groups = []
+    for (let index = 0; index < grnOptions.length; index += 20) {
+      const options = grnOptions.slice(index, index + 20)
+      const first = options[0].split('-')[0]
+      const last = options.at(-1).split('-')[0]
+      groups.push({ label: first === last ? first : `${first} - ${last}`, options })
+    }
+    return groups
+  }, [grnOptions])
+  useEffect(() => {
+    const closeDropdown = () => {
+      const dropdown = grnDropdownRef.current
+      if (!dropdown) return
+      dropdown.open = false
+      dropdown.querySelectorAll('details').forEach((group) => { group.open = false })
+    }
+    const onPointerDown = (event) => {
+      if (!grnDropdownRef.current?.contains(event.target)) closeDropdown()
+    }
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape' && grnDropdownRef.current?.open) {
+        closeDropdown()
+        grnDropdownRef.current?.querySelector('summary')?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [])
   const arklineModeItems = useMemo(
     () =>
       qcMode === 'arkline' && arklineMaterialMode
@@ -5459,22 +5495,51 @@ export default function QcDashboardPage() {
             <>
               <div style={styles.field}>
                 <label style={styles.label}>GRN Number</label>
-                <input
-                  list="qc-dashboard-grn-options"
-                  value={grnFilter}
-                  autoComplete="off"
-                  onMouseDown={() => {
-                    if (grnFilter) setGrnFilter('')
-                  }}
-                  onChange={(event) => setGrnFilter(event.target.value)}
-                  style={styles.input}
-                  placeholder="All GRN"
-                />
-                <datalist id="qc-dashboard-grn-options">
-                  {grnOptions.map((item) => (
-                    <option key={item} value={item} />
-                  ))}
-                </datalist>
+                {grnOptionGroups.length ? (
+                  <details ref={grnDropdownRef} className={grnDropdownStyles.grnDropdown}>
+                    <summary className={grnDropdownStyles.grnDropdownTrigger} aria-label={`GRN Number: ${grnFilter || 'All GRN'}`}>
+                      <span>{grnFilter || 'All GRN'}</span>
+                    </summary>
+                    <div className={grnDropdownStyles.grnDropdownMenu}>
+                      <button type="button" className={grnDropdownStyles.grnDropdownOption} onClick={() => {
+                        setGrnFilter('')
+                        grnDropdownRef.current.open = false
+                        grnDropdownRef.current.querySelectorAll('details').forEach((group) => { group.open = false })
+                      }}>All GRN</button>
+                      {grnOptionGroups.map((group) => (
+                        <details key={group.options[0]} className={grnDropdownStyles.grnDropdownGroup}>
+                          <summary>{group.label}</summary>
+                          {group.options.map((item) => (
+                            <button key={item} type="button" className={grnDropdownStyles.grnDropdownOption} aria-current={grnFilter === item ? 'true' : undefined} onClick={() => {
+                              setGrnFilter(item)
+                              grnDropdownRef.current.open = false
+                              grnDropdownRef.current.querySelectorAll('details').forEach((openGroup) => { openGroup.open = false })
+                            }}>{item}</button>
+                          ))}
+                        </details>
+                      ))}
+                    </div>
+                  </details>
+                ) : (
+                  <>
+                    <input
+                      list="qc-dashboard-grn-options"
+                      value={grnFilter}
+                      autoComplete="off"
+                      onMouseDown={() => {
+                        if (grnFilter) setGrnFilter('')
+                      }}
+                      onChange={(event) => setGrnFilter(event.target.value)}
+                      style={styles.input}
+                      placeholder="All GRN"
+                    />
+                    <datalist id="qc-dashboard-grn-options">
+                      {grnOptions.map((item) => (
+                        <option key={item} value={item} />
+                      ))}
+                    </datalist>
+                  </>
+                )}
               </div>
 
               <div style={styles.field}>

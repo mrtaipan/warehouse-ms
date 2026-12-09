@@ -1657,8 +1657,7 @@ function buildRejectDetailSummary(rows, qcSummary = {}, context = {}) {
   }
 
   const mergedRows = bucketSummaries.reduce((mergedRows, bucketRows) => mergeRejectSummaryRows(mergedRows, bucketRows), [])
-  const rawRejectQty = groupRejectDetailRows(rows).reduce((sum, row) => sum + Number(row.qty || 0), 0)
-  const finalTargetQty = rawRejectQty > 0 ? rawRejectQty : Number(qcSummary.qtyB || 0) + Number(qcSummary.qtyC || 0)
+  const finalTargetQty = Number(qcSummary.qtyB || 0) + Number(qcSummary.qtyC || 0)
   return capRejectSummaryRows(mergedRows, finalTargetQty)
 }
 

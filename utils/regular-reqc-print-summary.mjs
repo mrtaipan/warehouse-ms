@@ -40,3 +40,32 @@ export function getPopulatedReQcGrades(sizeBreakdown) {
     return { grade, rows, total }
   }).filter((section) => section.total > 0)
 }
+
+export function buildRegularReQcSizeMatrix(gradeRows = []) {
+  const grouped = new Map()
+  const sizes = new Set()
+
+  gradeRows.forEach((row) => {
+    const qty = Number(row.qty || 0)
+    if (qty <= 0) return
+    const size = String(row.size || 'NO SIZE').trim().toUpperCase()
+    const key = JSON.stringify([row.sku, row.name])
+    const current = grouped.get(key) || { sku: row.sku, name: row.name, sizeQty: {}, total: 0 }
+    current.sizeQty[size] = (current.sizeQty[size] || 0) + qty
+    current.total += qty
+    grouped.set(key, current)
+    sizes.add(size)
+  })
+
+  const orderedSizes = Array.from(sizes).sort(compareSize)
+  const rows = Array.from(grouped.values()).sort((a, b) =>
+    a.name.localeCompare(b.name, undefined, { numeric: true }) ||
+    a.sku.localeCompare(b.sku, undefined, { numeric: true })
+  )
+  const totalsBySize = Object.fromEntries(orderedSizes.map((size) => [
+    size,
+    rows.reduce((total, row) => total + Number(row.sizeQty[size] || 0), 0),
+  ]))
+
+  return { sizes: orderedSizes, rows, totalsBySize }
+}

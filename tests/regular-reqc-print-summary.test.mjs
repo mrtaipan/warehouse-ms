@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildRegularReQcSizeBreakdown, getPopulatedReQcGrades } from '../utils/regular-reqc-print-summary.mjs'
+import { buildRegularReQcSizeBreakdown, buildRegularReQcSizeMatrix, getPopulatedReQcGrades } from '../utils/regular-reqc-print-summary.mjs'
 
 test('print breakdown groups selected Re-QC results by grade, product, and size', () => {
   const queues = new Map([
@@ -50,4 +50,21 @@ test('print sections exclude grades whose total qty is zero', () => {
   assert.deepEqual(getPopulatedReQcGrades({
     A: [{ qty: 3 }], B: [{ qty: 2 }], C: [{ qty: 0 }],
   }).map(({ grade }) => grade), ['A', 'B'])
+})
+
+test('print size matrix pivots qty into ordered size columns with item totals', () => {
+  const matrix = buildRegularReQcSizeMatrix([
+    { sku: 'SKU-1', name: 'Shirt', size: 'M', qty: 2 },
+    { sku: 'SKU-1', name: 'Shirt', size: 'XS', qty: 3 },
+    { sku: 'SKU-1', name: 'Shirt', size: 'M', qty: 1 },
+    { sku: 'SKU-2', name: 'Tee', size: 'S', qty: 4 },
+    { sku: 'SKU-2', name: 'Tee', size: 'XL', qty: 0 },
+  ])
+
+  assert.deepEqual(matrix.sizes, ['XS', 'S', 'M'])
+  assert.deepEqual(matrix.rows, [
+    { sku: 'SKU-1', name: 'Shirt', sizeQty: { M: 3, XS: 3 }, total: 6 },
+    { sku: 'SKU-2', name: 'Tee', sizeQty: { S: 4 }, total: 4 },
+  ])
+  assert.deepEqual(matrix.totalsBySize, { XS: 3, S: 4, M: 3 })
 })
