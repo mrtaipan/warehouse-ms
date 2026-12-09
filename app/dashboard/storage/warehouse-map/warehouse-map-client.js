@@ -285,7 +285,7 @@ function getShelvingCode(location) {
 }
 
 function getShelvingLabel(element, warehouseKey) {
-  const code = String(element?.code || '').trim()
+  const code = String(element?.code || element?.plannedCode || '').trim()
 
   if (!code) {
     return 'Shelf'
@@ -2906,7 +2906,7 @@ export default function WarehouseMapClient({ canEditMap = false, canUseRegistry 
                   {renderResizeHandles(text)}
                 </span>
               ))}
-              {(editMode ? shelvingElements : assignedShelvingElements).map((shelving) => {
+              {(editMode ? shelvingElements : shelvingElements.filter((element) => element.code || element.plannedCode)).map((shelving) => {
                 const shelvingData = shelvingDataByCode.get(shelving.code) || {
                   locations: [],
                   entries: [],
@@ -2926,8 +2926,9 @@ export default function WarehouseMapClient({ canEditMap = false, canUseRegistry 
                   <button
                     key={shelving.id}
                     type="button"
-                    className={`${styles.mapShelving} ${shelvingData.entries.length > 0 ? styles.mapShelvingOccupied : ''} ${isSelected ? styles.mapShelvingSelected : ''} ${editMode ? styles.mapEditableElement : ''} ${isElementSelected ? styles.mapEditableElementSelected : ''}`.trim()}
+                    className={`${styles.mapShelving} ${!shelving.code && shelving.plannedCode ? styles.mapShelvingPlanned : ''} ${shelvingData.entries.length > 0 ? styles.mapShelvingOccupied : ''} ${isSelected ? styles.mapShelvingSelected : ''} ${editMode ? styles.mapEditableElement : ''} ${isElementSelected ? styles.mapEditableElementSelected : ''}`.trim()}
                     style={getElementPositionStyle(shelving)}
+                    disabled={!editMode && !shelving.code}
                     onPointerDown={(event) => editMode && startElementMove(event, shelving)}
                     onClick={(event) => {
                       if (editMode) {
@@ -2939,7 +2940,7 @@ export default function WarehouseMapClient({ canEditMap = false, canUseRegistry 
                       handleShelvingSelect(shelving.code)
                     }}
                     aria-pressed={editMode ? isElementSelected : isSelected}
-                    aria-label={`${warehouse.title} shelving ${shelving.code || 'unassigned'}, ${shelvingData.entries.length > 0 ? 'occupied' : 'empty'}`}
+                    aria-label={`${warehouse.title} shelving ${shelving.code || shelving.plannedCode || 'unassigned'}${!shelving.code ? ', unassigned' : ''}, ${shelvingData.entries.length > 0 ? 'occupied' : 'empty'}`}
                   >
                     <span className={`${styles.shelvingNumber} ${warehouse.key === 'LV83' && shelvingPrefix ? styles.shelvingNumberWide : ''}`.trim()}>
                       {shelvingPrefix ? (

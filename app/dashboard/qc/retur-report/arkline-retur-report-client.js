@@ -740,9 +740,10 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
         productGroups: buildStorageProductGroups(group.lines),
       }))
       .sort((a, b) => {
+        const numberCompare = String(b.storageNumber || '').localeCompare(String(a.storageNumber || ''), undefined, { numeric: true })
+        if (numberCompare) return numberCompare
         const dateCompare = String(b.dates[b.dates.length - 1] || '').localeCompare(String(a.dates[a.dates.length - 1] || ''))
-        if (dateCompare) return dateCompare
-        return String(a.storageNumber || '').localeCompare(String(b.storageNumber || ''), undefined, { numeric: true })
+        return dateCompare
       })
   }, [storages])
   const storageSizeOptions = useMemo(
@@ -2158,8 +2159,8 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
               <thead>
                 <tr>
                   <th>Koli Number</th>
-                  <th className={styles.centerNumberCell}>Available Qty</th>
                   <th>Updated Date</th>
+                  <th className={styles.centerNumberCell}>Available Qty</th>
                   <th className={styles.centerNumberCell}>Number of Products</th>
                   <th className={styles.centerNumberCell}>Number of Sizes</th>
                 </tr>
@@ -2193,8 +2194,8 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
                             <strong>{storage.storageNumber}</strong>
                           </div>
                         </td>
-                        <td className={styles.centerNumberCell}><strong>{storage.storedQty}</strong></td>
                         <td>{dateLabel}</td>
+                        <td className={styles.centerNumberCell}><strong>{storage.storedQty}</strong></td>
                         <td className={styles.centerNumberCell}>{displayProductGroups.length}</td>
                         <td className={styles.centerNumberCell}>{visibleSizeCount}</td>
                       </tr>
@@ -2418,13 +2419,13 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
             </div>
             <div className={styles.formGrid}>
               <div className={styles.field}>
-                <label htmlFor="registration-storage-number">Storage Number</label>
+                <label htmlFor="registration-storage-number">Koli Number</label>
                 <input
                   id="registration-storage-number"
                   className={styles.input}
                   value={registrationDraft.storageNumber}
                   onChange={(event) => updateRegistrationDraft({ storageNumber: event.target.value.toUpperCase() })}
-                  placeholder="Storage number"
+                  placeholder="Koli number"
                 />
               </div>
               <div className={styles.field}>

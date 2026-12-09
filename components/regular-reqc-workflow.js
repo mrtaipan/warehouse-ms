@@ -564,7 +564,7 @@ export default function RegularReQcWorkflow({ view = 'queue', source = 'regular'
             <div id="reqc-result-panel" role="tabpanel" aria-labelledby={`reqc-tab-${resultTab === 'arrangement' && isArklineLoan ? 'summary' : resultTab}`} style={summaryStyles.summaryTabPanel} className={styles.resultPanel}>
               <div style={summaryStyles.panelHeader} className={styles.resultPanelHeader}>
                 <div>
-                  <p style={{ ...summaryStyles.panelEyebrow, letterSpacing: 0 }}>{resultEyebrow}</p>
+                  <p style={summaryStyles.panelEyebrow}>{resultEyebrow}</p>
                   <h2 style={summaryStyles.sectionTitle}>{resultTab === 'arrangement' ? 'Arrangement' : resultTab === 'performance' ? 'Performance Breakdown' : 'Result Summary'}</h2>
                 </div>
                 {resultTab === 'summary' ? <div className={styles.reviewActions}>

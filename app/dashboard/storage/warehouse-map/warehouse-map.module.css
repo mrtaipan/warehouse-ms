@@ -441,6 +441,20 @@
   box-shadow: 0 10px 18px rgba(15, 23, 42, 0.12);
 }
 
+.mapShelvingPlanned,
+.mapShelvingPlanned:hover {
+  border-style: dashed;
+  border-color: #cbd5e1;
+  background: #f8fafc;
+  color: #64748b;
+  box-shadow: none;
+  transform: none;
+}
+
+.mapShelvingPlanned:disabled {
+  cursor: default;
+}
+
 .mapShelvingOccupied {
   border-color: #2563eb;
   background: rgba(219, 234, 254, 0.82);

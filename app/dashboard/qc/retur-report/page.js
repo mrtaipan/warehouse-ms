@@ -82,6 +82,21 @@ async function loadAllRegularReturnRows(supabase) {
   }
 }
 
+async function loadAllArklineBalanceRows(supabase, table, sortBy = 'id') {
+  const pageSize = 500
+  const rows = []
+
+  for (let offset = 0; ; offset += pageSize) {
+    let query = supabase.from(table).select('*')
+    if (sortBy !== 'id') query = query.order(sortBy, { ascending: false })
+    const { data, error } = await query.order('id', { ascending: sortBy === 'id' }).range(offset, offset + pageSize - 1)
+
+    if (error) return { data: null, error }
+    rows.push(...(data || []))
+    if ((data || []).length < pageSize) return { data: rows, error: null }
+  }
+}
+
 async function loadArklineReturnData(supabase) {
   const [
     detailResult,
@@ -97,13 +112,13 @@ async function loadArklineReturnData(supabase) {
     directoryProductResult,
     poSizeResult,
   ] = await Promise.all([
-    supabase.from('arkline_qc_reject_details').select('*').order('created_at', { ascending: false }),
+    loadAllArklineBalanceRows(supabase, 'arkline_qc_reject_details', 'created_at'),
     supabase
       .from('arkline_qc')
       .select('id, qc_cycle_id, qc_round_number, qc_type, source_return_batch_id, source_receipt_group_id, po_id, arkline_po_item_id, sku_induk, model_name'),
     supabase.from('arkline_qc_reject_reasons').select('id, reason_name, is_repairable'),
     supabase.from('arkline_qc_return_batches').select('*').order('created_at', { ascending: false }),
-    supabase.from('arkline_qc_return_batch_lines').select('*'),
+    loadAllArklineBalanceRows(supabase, 'arkline_qc_return_batch_lines'),
     supabase
       .from('arkline_po_item_receipts')
       .select('id, source_return_batch_id, source_return_batch_line_id, receipt_group_id, size, received_qty, receive_date, notes')
@@ -113,7 +128,7 @@ async function loadArklineReturnData(supabase) {
       .select('id, return_batch_id, from_return_batch_line_id, from_size, to_size, qty, notes, created_by, created_at, updated_at')
       .order('created_at', { ascending: false }),
     supabase.from('arkline_qc_rejection_storage_batches').select('*').order('created_at', { ascending: false }),
-    supabase.from('arkline_qc_rejection_storage_lines').select('*'),
+    loadAllArklineBalanceRows(supabase, 'arkline_qc_rejection_storage_lines'),
     supabase.from('arkline_pos').select('po_id, supplier_name'),
     supabase.from('arkline_dir_products').select('sku_induk, kategori_produk, nama_produk, is_active').order('nama_produk', { ascending: true }),
     supabase.from('arkline_po_item_sizes').select('arkline_po_item_id, size, qty'),

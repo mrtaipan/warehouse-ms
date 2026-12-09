@@ -1739,6 +1739,17 @@ function buildReadOnlyRejectReasonSummaryRows(
     })
 }
 
+function summarizeRejectReasonSizes(rows = []) {
+  const bySize = new Map()
+  rows.forEach((row) => {
+    row.sizes.forEach(({ size, totalQty }) => {
+      bySize.set(size, Number(bySize.get(size) || 0) + Number(totalQty || 0))
+    })
+  })
+  return Array.from(bySize, ([size, qty]) => ({ size, qty }))
+    .sort((a, b) => compareApparelSize(a.size, b.size))
+}
+
 function getRejectDraftKey(row) {
   const grade = String(row?.grade || 'B').trim().toUpperCase()
   const reasonId = String(row?.rejectReasonId || row?.reject_reason_id || '').trim()
@@ -4785,12 +4796,17 @@ export default function QcDashboardPage() {
     }
   }
 
-  function renderRepairFlowStatus(totalQty, sentQty, status, completeLabel = 'Sent') {
+  function renderRepairFlowStatus(totalQty, resolvedQty, status, sentQty, storedQty) {
+    const breakdown = `${formatNumber(sentQty)} Sent & ${formatNumber(storedQty)} Stored`
     return (
-      <span style={getRepairFlowPillStyle(status)}>
-        <span>{getRepairFlowLabel(status, completeLabel)}</span>
+      <span
+        style={getRepairFlowPillStyle(status)}
+        title={breakdown}
+        aria-label={`${formatNumber(resolvedQty)} of ${formatNumber(totalQty)} resolved: ${breakdown}`}
+      >
+        <span>{getRepairFlowLabel(status, 'Resolved')}</span>
         <span style={styles.repairFlowMeta}>
-          {formatNumber(sentQty)} / {formatNumber(totalQty)}
+          {formatNumber(resolvedQty)} / {formatNumber(totalQty)}
         </span>
       </span>
     )
@@ -4798,11 +4814,10 @@ export default function QcDashboardPage() {
 
   function renderReadOnlyRejectSummarySectionRows(title, rows, tone = 'neutral') {
     const totalQty = rows.reduce((sum, item) => sum + Number(item.totalQty || 0), 0)
-    const primaryFlowQty = rows.reduce((sum, item) => sum + Number(item.primaryFlowQty || 0), 0)
-    const otherFlowQty = rows.reduce((sum, item) => sum + Number(item.otherFlowQty || 0), 0)
-    const flowLabel = tone === 'unrepairable' ? 'Stored' : 'Sent'
-    const otherFlowLabel = tone === 'unrepairable' ? 'Sent' : 'Stored'
-    const flowLabelLower = flowLabel.toLowerCase()
+    const sizeSummary = allTime ? summarizeRejectReasonSizes(rows) : []
+    const resolvedQty = rows.reduce((sum, item) => sum + Number(item.processedQty || 0), 0)
+    const sentQty = rows.reduce((sum, item) => sum + Number(tone === 'unrepairable' ? item.otherFlowQty : item.primaryFlowQty), 0)
+    const storedQty = rows.reduce((sum, item) => sum + Number(tone === 'unrepairable' ? item.primaryFlowQty : item.otherFlowQty), 0)
     const sectionStyle = {
       ...styles.rejectSummarySectionRow,
       ...(tone === 'repairable' ? styles.rejectSummarySectionRowRepairable : {}),
@@ -4813,11 +4828,17 @@ export default function QcDashboardPage() {
       <>
         <tr>
           <td style={sectionStyle} colSpan={7}>
-            <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
-              <span>{title}</span>
+            <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px 16px' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px 16px' }}>
+                <span>{title}</span>
+                {sizeSummary.length ? (
+                  <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: '4px 12px', fontWeight: 400, letterSpacing: 0, textTransform: 'none' }}>
+                    {sizeSummary.map(({ size, qty }) => <span key={size}>{size}: {formatNumber(qty)}</span>)}
+                  </span>
+                ) : null}
+              </span>
               <span>
-                {formatNumber(primaryFlowQty)} / {formatNumber(totalQty)} {flowLabelLower}
-                {otherFlowQty > 0 ? `, ${formatNumber(otherFlowQty)} ${otherFlowLabel.toLowerCase()}` : ''}
+                {formatNumber(resolvedQty)} / {formatNumber(totalQty)} resolved, {formatNumber(sentQty)} sent & {formatNumber(storedQty)} stored
               </span>
             </span>
           </td>
@@ -4834,8 +4855,13 @@ export default function QcDashboardPage() {
                   <td style={{ ...styles.td, ...styles.tdCenter }}>{formatNumber(item.totalQty)}</td>
                   <td style={{ ...styles.td, ...styles.tdCenter }}>{formatNumber(item.processedQty)}</td>
                   <td style={{ ...styles.td, ...styles.tdCenter }}>
-                    {renderRepairFlowStatus(item.totalQty, item.processedQty, item.repairStatus, item.primaryFlowQty ? flowLabel : otherFlowLabel)}
-                    {item.otherFlowQty > 0 ? <div style={styles.smallNote}>{formatNumber(item.otherFlowQty)} {otherFlowLabel.toLowerCase()}</div> : null}
+                    {renderRepairFlowStatus(
+                      item.totalQty,
+                      item.processedQty,
+                      item.repairStatus,
+                      tone === 'unrepairable' ? item.otherFlowQty : item.primaryFlowQty,
+                      tone === 'unrepairable' ? item.primaryFlowQty : item.otherFlowQty
+                    )}
                   </td>
                   <td style={{ ...styles.td, ...styles.tdCenter }}>
                     <button
@@ -4859,7 +4885,7 @@ export default function QcDashboardPage() {
                             <th style={{ ...styles.th, ...styles.thCenter }}>Grade B</th>
                             <th style={{ ...styles.th, ...styles.thCenter }}>Grade C</th>
                             <th style={{ ...styles.th, ...styles.thCenter }}>Total Qty</th>
-                            <th style={{ ...styles.th, ...styles.thCenter }}>{flowLabel}</th>
+                            <th style={{ ...styles.th, ...styles.thCenter }}>Resolved</th>
                             <th style={{ ...styles.th, ...styles.thCenter }}>Available</th>
                             <th style={{ ...styles.th, ...styles.thCenter }}>Status</th>
                             <th style={styles.th}>QC Source Date</th>
@@ -4872,11 +4898,16 @@ export default function QcDashboardPage() {
                               <td style={{ ...styles.td, ...styles.tdCenter }}>{formatNumber(sizeRow.qtyB)}</td>
                               <td style={{ ...styles.td, ...styles.tdCenter }}>{formatNumber(sizeRow.qtyC)}</td>
                               <td style={{ ...styles.td, ...styles.tdCenter }}>{formatNumber(sizeRow.totalQty)}</td>
-                              <td style={{ ...styles.td, ...styles.tdCenter }}>{formatNumber(sizeRow.primaryFlowQty)}</td>
+                              <td style={{ ...styles.td, ...styles.tdCenter }} title={`${formatNumber(tone === 'unrepairable' ? sizeRow.otherFlowQty : sizeRow.primaryFlowQty)} Sent & ${formatNumber(tone === 'unrepairable' ? sizeRow.primaryFlowQty : sizeRow.otherFlowQty)} Stored`}>{formatNumber(sizeRow.processedQty)}</td>
                               <td style={{ ...styles.td, ...styles.tdCenter }}>{formatNumber(sizeRow.availableQty)}</td>
                               <td style={{ ...styles.td, ...styles.tdCenter }}>
-                                {renderRepairFlowStatus(sizeRow.totalQty, sizeRow.processedQty, sizeRow.repairStatus, sizeRow.primaryFlowQty ? flowLabel : otherFlowLabel)}
-                                {sizeRow.otherFlowQty > 0 ? <div style={styles.smallNote}>{formatNumber(sizeRow.otherFlowQty)} {otherFlowLabel.toLowerCase()}</div> : null}
+                                {renderRepairFlowStatus(
+                                  sizeRow.totalQty,
+                                  sizeRow.processedQty,
+                                  sizeRow.repairStatus,
+                                  tone === 'unrepairable' ? sizeRow.otherFlowQty : sizeRow.primaryFlowQty,
+                                  tone === 'unrepairable' ? sizeRow.primaryFlowQty : sizeRow.otherFlowQty
+                                )}
                               </td>
                               <td style={styles.td}>{Array.from(sizeRow.dates || []).sort().join(', ') || '-'}</td>
                             </tr>
@@ -4901,8 +4932,15 @@ export default function QcDashboardPage() {
   }
 
   function renderReadOnlyRejectSummaryTable() {
+    const totalSizeSummary = allTime ? summarizeRejectReasonSizes(readOnlyRejectReasonSummaryRows) : []
     return (
       <div style={styles.rejectSummarySection}>
+        {totalSizeSummary.length ? (
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 16px', padding: '0 2px', color: '#334155', fontSize: '12px' }}>
+            <strong>Total by size</strong>
+            {totalSizeSummary.map(({ size, qty }) => <strong key={size}>{size}: {formatNumber(qty)}</strong>)}
+          </div>
+        ) : null}
         <div style={styles.modalTableWrap}>
           <table style={styles.table}>
             <thead>
@@ -4911,7 +4949,7 @@ export default function QcDashboardPage() {
                 <th style={{ ...styles.th, ...styles.thCenter }}>Grade B</th>
                 <th style={{ ...styles.th, ...styles.thCenter }}>Grade C</th>
                 <th style={{ ...styles.th, ...styles.thCenter }}>Total Qty</th>
-                <th style={{ ...styles.th, ...styles.thCenter }}>Sent / Stored</th>
+                <th style={{ ...styles.th, ...styles.thCenter }}>Resolved</th>
                 <th style={{ ...styles.th, ...styles.thCenter }}>Status</th>
                 <th style={{ ...styles.th, ...styles.thCenter }}>Detail</th>
               </tr>
@@ -5406,7 +5444,7 @@ export default function QcDashboardPage() {
 
           {qcMode !== 'regular' ? (
             <>
-              <div style={styles.field}>
+              <div style={{ ...styles.field, gap: qcMode === 'arkline' ? '5px' : '2px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 20 }}>
                   <label style={styles.label}>{isLoanReQcSummary ? 'Loan Number' : 'PO ID'}</label>
                   {qcMode === 'arkline' ? (
