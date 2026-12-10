@@ -1,0 +1,38 @@
+.page { display: grid; gap: 24px; color: #111827; }
+.header { display: flex; align-items: end; justify-content: space-between; gap: 24px; padding: 8px 4px 0; }
+.header h1 { margin: 4px 0 8px; font-size: clamp(28px, 3vw, 36px); letter-spacing: -.045em; line-height: 1.08; }
+.header p:last-child { margin: 0; color: #64748b; font-size: 14px; }
+.eyebrow { margin: 0; color: #64748b; font-size: 11px; font-weight: 700; letter-spacing: .13em; }
+.total { flex: none; border: 1px solid #dbe3ed; border-radius: 999px; padding: 8px 12px; color: #475569; font-size: 12px; font-weight: 700; }
+.panel { min-width: 0; background: #fff; border: 1px solid #dbe3ed; border-radius: 24px; padding: 24px; }
+.controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 24px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.tab, .activeTab { border: 1px solid #dbe3ed; border-radius: 999px; padding: 10px 14px; background: #fff; color: #475569; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.activeTab { background: #111827; color: #fff; border-color: #111827; }
+.tab span, .activeTab span { opacity: .65; padding-left: 4px; font-variant-numeric: tabular-nums; }
+.search { min-width: 240px; border: 1px solid #dbe3ed; border-radius: 12px; padding: 11px 13px; background: #fff; font: inherit; font-size: 13px; }
+.categoryFilter { min-width: 160px; border: 1px solid #dbe3ed; border-radius: 12px; padding: 11px 13px; background: #fff; color: #111827; font: inherit; font-size: 13px; }
+.tableWrap { overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; min-width: 860px; }
+.table th { color: #64748b; text-align: left; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; padding: 0 12px 12px; }
+.table td { padding: 13px 12px; border-top: 1px solid #e9edf2; font-size: 13px; vertical-align: middle; }
+.table th:first-child, .table td:first-child { padding-left: 0; width: 25%; }
+.table td strong { font-weight: 650; }
+.table td small { display: block; color: #94a3b8; margin-top: 3px; }
+.muted { color: #94a3b8; }
+.table select { width: 100%; min-width: 150px; max-width: 300px; border: 1px solid #dbe3ed; border-radius: 10px; padding: 10px 12px; background: #fff; color: #111827; font: inherit; font-size: 13px; }
+.targetInput { width: 100%; min-width: 180px; max-width: 300px; border: 1px solid #dbe3ed; border-radius: 10px; padding: 10px 12px; background: #fff; color: #111827; font: inherit; font-size: 13px; }
+.mergeButton, .dialogActions button { min-height: 38px; border: 1px solid #dbe3ed; border-radius: 10px; padding: 8px 15px; background: #fff; color: #111827; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
+.rowActions { display: flex; gap: 8px; }
+.mergeButton:disabled, .dialogActions button:disabled { opacity: .4; cursor: not-allowed; }
+.notice, .error { margin: 0 0 16px; font-size: 13px; }
+.notice { color: #166534; }.error { color: #b91c1c; }
+.empty { padding: 32px 0; color: #64748b; text-align: center; font-size: 14px; }
+.overlay { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 20px; background: rgba(15,23,42,.46); }
+.dialog { width: min(100%, 440px); padding: 28px; border-radius: 20px; background: #fff; box-shadow: 0 20px 60px rgba(15,23,42,.18); }
+.dialog h2 { margin: 10px 0 12px; font-size: 22px; letter-spacing: -.03em; }.dialog > p:not(.eyebrow) { color: #475569; font-size: 14px; line-height: 1.6; }
+.field { display: grid; gap: 7px; margin-top: 16px; color: #475569; font-size: 13px; font-weight: 650; }
+.field input { width: 100%; min-height: 44px; border: 1px solid #dbe3ed; border-radius: 10px; padding: 10px 12px; background: #fff; color: #111827; font: inherit; font-size: 14px; font-weight: 400; }
+.dialogActions { display: flex; justify-content: end; gap: 8px; margin-top: 24px; }.dialogActions .confirmButton { background: #111827; color: #fff; border-color: #111827; }
+.tab:focus-visible, .activeTab:focus-visible, .search:focus-visible, .categoryFilter:focus-visible, .table select:focus-visible, .targetInput:focus-visible, .field input:focus-visible, .mergeButton:focus-visible, .dialogActions button:focus-visible { outline: 3px solid #94a3b8; outline-offset: 2px; }
+@media (max-width: 760px) { .header { align-items: start; }.panel { padding: 16px; border-radius: 18px; }.controls { align-items: stretch; flex-direction: column; }.search, .categoryFilter { min-width: 0; width: 100%; }.tab, .activeTab { min-height: 44px; }.mergeButton, .dialogActions button, .table select, .targetInput { min-height: 44px; } }

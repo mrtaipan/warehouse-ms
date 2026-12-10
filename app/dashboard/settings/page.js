@@ -23,7 +23,7 @@ export default async function SettingsPage() {
     { href: '/dashboard/suppliers', title: 'SUPPLIERS' },
     { href: '/dashboard/brands', title: 'BRANDS' },
     { href: '/dashboard/categories', title: 'CATEGORIES' },
-    { href: '/dashboard/skus', title: 'SKUS' },
+    { href: '/dashboard/settings/reject-reasons', title: 'REJECT REASON' },
     { href: '/dashboard/rack-locations', title: 'RACK LOCATIONS' },
   ].filter(Boolean)
 

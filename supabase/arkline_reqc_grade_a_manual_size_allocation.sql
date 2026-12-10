@@ -23,7 +23,7 @@ begin
   end if;
 
   perform pg_advisory_xact_lock(hashtextextended(
-    (select r.source_return_batch_id::text || ':' || r.receive_date::text
+    (select r.arkline_po_item_id::text || ':' || r.receive_date::text
      from public.arkline_po_item_receipts r
      where r.receipt_group_id = p_receipt_group_id
        and r.receipt_type = 'REWORK_RETURN' limit 1), 0));

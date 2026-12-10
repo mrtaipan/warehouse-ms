@@ -6441,7 +6441,7 @@ export default function PackingListSizeBreakdownPage() {
     const selectedCardCatalogPayload = getCardCatalogPayload(selectedCard)
 
     const payload = normalizedRows.flatMap((row) =>
-      row.sizeRows.filter(shouldPersistSizeRow).map((sizeRow) => {
+      row.sizeRows.filter(shouldPersistSizeRow).map((sizeRow, sizeIndex) => {
         const checkerNames = normalizeCheckerNames(sizeRow.checker_names)
         const rowQty = Number(sizeRow.qty || 0)
         const defaultTargets = getDefaultAllocationTargets(rowQty, modelVariantQty)
@@ -6466,6 +6466,7 @@ export default function PackingListSizeBreakdownPage() {
           variant_name: selectedCard.catalogName || null,
           pl_detail_seq: row.pl_detail_seq,
           detail_order: row.detail_order,
+          size_order: sizeIndex + 1,
           pl_name: String(row.pl_name || '').trim().toUpperCase(),
           checker_names: checkerNames,
           pl_notes: String(row.pl_notes || '').trim() || null,
@@ -6536,6 +6537,7 @@ export default function PackingListSizeBreakdownPage() {
         variant_name: row.variant_name,
         pl_detail_seq: row.pl_detail_seq,
         detail_order: row.detail_order,
+        size_order: row.size_order,
         pl_name: row.pl_name,
         checker_names: row.checker_names,
         pl_notes: row.pl_notes,

@@ -2,6 +2,7 @@
 
 import Image from 'next/image'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight } from 'lucide-react'
 import { createClient } from '@/utils/supabase/browser'
 import { ADMIN_EMAIL } from '@/utils/permissions'
 import { useRealtimeRefresh } from '@/utils/supabase/use-realtime-refresh'
@@ -1338,6 +1339,17 @@ function formatDisplayDateOnly(value) {
   }).format(new Date(`${dateOnly}T00:00:00`))
 }
 
+function formatShortDateOnly(value) {
+  const dateOnly = getDateOnly(value)
+  if (!dateOnly) return '-'
+
+  return new Intl.DateTimeFormat('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  }).format(new Date(`${dateOnly}T00:00:00`))
+}
+
 function formatNumber(value) {
   return new Intl.NumberFormat('en-US').format(Number(value || 0))
 }
@@ -1931,6 +1943,7 @@ export default function QcDashboardPage() {
   const [confirmArklineReqcGroupId, setConfirmArklineReqcGroupId] = useState('')
   const [finalizingArklineReqcGroupId, setFinalizingArklineReqcGroupId] = useState('')
   const [arklineGradeASizeDrafts, setArklineGradeASizeDrafts] = useState({})
+  const [expandedGradeAReceiptGroups, setExpandedGradeAReceiptGroups] = useState({})
 
   useEffect(() => {
     let cancelled = false
@@ -2680,10 +2693,6 @@ export default function QcDashboardPage() {
     const arklineAdjustmentBySummaryKey = new Map()
     const activeArklineTaskIds = new Set(activeItems.map((item) => String(item.id)))
     const activeArklineCycleIds = new Set(activeItems.map((item) => String(item.qc_cycle_id || '')).filter(Boolean))
-    const activeArklineTaskById = new Map(activeItems.map((item) => [String(item.id), item]))
-    const activeArklineRoundByCycle = new Map(
-      activeItems.map((item) => [String(item.qc_cycle_id || ''), Number(item.qc_round_number || 2)])
-    )
     const shouldSeparateSampleSummary = qcMode === 'regular' && sampleFilter === 'yes'
 
     if (qcMode !== 'regular') {
@@ -2694,8 +2703,7 @@ export default function QcDashboardPage() {
         )
         .forEach((detail) => {
           const baseKey = getRejectDetailSummaryKey(detail)
-          const task = activeArklineTaskById.get(String(detail.arkline_qc_id))
-          const key = qcMode === 're_qc' ? `${baseKey}|||ROUND:${Number(task?.qc_round_number || 2)}` : baseKey
+          const key = baseKey
           const current = arklineDetailBySummaryKey.get(key) || { qtyB: 0, qtyC: 0 }
           const grade = String(detail.grade || '').toUpperCase()
           if (grade === 'B') current.qtyB += Number(detail.qty || 0)
@@ -2716,10 +2724,7 @@ export default function QcDashboardPage() {
         )
         .forEach((adjustment) => {
           const baseKey = getAdjustmentSummaryKey(adjustment)
-          const key =
-            qcMode === 're_qc'
-              ? `${baseKey}|||ROUND:${activeArklineRoundByCycle.get(String(adjustment.qc_cycle_id || '')) || 2}`
-              : baseKey
+          const key = baseKey
           const current = arklineAdjustmentBySummaryKey.get(key) || { rows: [] }
           current.rows.push(adjustment)
           arklineAdjustmentBySummaryKey.set(key, current)
@@ -2734,7 +2739,6 @@ export default function QcDashboardPage() {
       const taskModel = getTaskModelInfo(item)
       const model = taskModel.model
       const variant = qcMode === 'regular' ? taskModel.variant : ''
-      const roundNumber = qcMode === 're_qc' ? Number(item.qc_round_number || 2) : null
       const sampleSourceId = Number(item.inbound_unload_id || item.inbound_unload?.id || 0)
       const isSampleTask = qcMode === 'regular' && isRegularSampleTask(item)
       const isTemporarySample = qcMode === 'regular' && isTemporarySampleTask(item)
@@ -2783,7 +2787,6 @@ export default function QcDashboardPage() {
               model: splitModel,
               variant: splitVariant,
               source_variant_code: breakdown.source_variant_code,
-              roundNumber,
               photoUrl: breakdown.photo_url || '',
               qtyA: 0,
               qtyB: 0,
@@ -2824,7 +2827,6 @@ export default function QcDashboardPage() {
               category,
               model: 'TEMPORARY SAMPLE',
               variant: 'TEMPORARY',
-              roundNumber,
               photoUrl: taskModel.photoUrl,
               qtyA: 0,
               qtyB: 0,
@@ -2856,7 +2858,7 @@ export default function QcDashboardPage() {
           ? `${sampleSourceId}|||${getRegularProductKey(item, brand, category)}`
           : getRegularProductKey(item, brand, category)
         : getSummaryRejectKey({ brand, category, model })
-      const key = qcMode === 're_qc' ? `${baseKey}|||ROUND:${roundNumber}` : baseKey
+      const key = baseKey
       const current =
         grouped.get(key) || {
           brand,
@@ -2864,7 +2866,6 @@ export default function QcDashboardPage() {
           model,
           variant,
           source_variant_code: item.source_variant_code,
-          roundNumber,
           photoUrl: taskModel.photoUrl,
           qtyA: 0,
           qtyB: 0,
@@ -4295,6 +4296,7 @@ export default function QcDashboardPage() {
     setRejectDetailNotice('')
     setRejectDraftRows(initialRows.length ? initialRows : [createRejectDraftRow()])
     setExpandedRejectReasonRows({})
+    setExpandedGradeAReceiptGroups({})
     setReadOnlyRejectSections({
       rejectDetail: false,
       adjustment: false,
@@ -5757,7 +5759,6 @@ export default function QcDashboardPage() {
                 <th style={styles.th}>{qcMode !== 'regular' ? (isArklineMaterialSummary ? 'Material' : 'SKU') : 'Category'}</th>
                 {!isArklineMaterialSummary ? <th style={styles.th}>Model</th> : null}
                 {qcMode === 'regular' ? <th style={styles.th}>Variant</th> : null}
-                {qcMode === 're_qc' ? <th style={{ ...styles.th, ...styles.thCenter }}>Round</th> : null}
                 <th style={{ ...styles.th, ...styles.thCenter }}>Qty A</th>
                 <th style={{ ...styles.th, ...styles.thCenter }}>Qty B</th>
                 <th style={{ ...styles.th, ...styles.thCenter }}>Qty C</th>
@@ -5786,7 +5787,6 @@ export default function QcDashboardPage() {
                     <td style={styles.td}>{item.category}</td>
                     {!isArklineMaterialSummary ? <td style={styles.td}>{item.model}<ProductVariantCode code={item.source_variant_code} /></td> : null}
                     {qcMode === 'regular' ? <td style={styles.td}>{item.variant || '-'}</td> : null}
-                    {qcMode === 're_qc' ? <td style={{ ...styles.td, ...styles.tdCenter }}>{item.roundNumber}</td> : null}
                     <td style={{ ...styles.td, ...styles.tdCenter }}>{item.qtyA}</td>
                     <td style={{ ...styles.td, ...styles.tdCenter }}>{item.qtyB}</td>
                     <td style={{ ...styles.td, ...styles.tdCenter }}>{item.qtyC}</td>
@@ -6331,7 +6331,7 @@ export default function QcDashboardPage() {
               </div>
             </div>
 
-            {qcMode === 're_qc' && reQcSource === 'arkline' && selectedRejectReceiptGroupIds.length > 0 ? (
+            {qcMode === 're_qc' && reQcSource === 'arkline' && allTime && selectedRejectReceiptGroupIds.length > 0 ? (
               renderReadOnlyRejectSection(
                 'gradeAFinalization',
                 'Grade A Finalization',
@@ -6345,17 +6345,40 @@ export default function QcDashboardPage() {
                   const isConfirming = confirmArklineReqcGroupId === groupId
                   const isFinalizing = finalizingArklineReqcGroupId === groupId
                   const groupKey = (preview?.receipt_group_ids || [groupId]).join(',')
+                  const isExpanded = Boolean(expandedGradeAReceiptGroups[groupKey])
+                  const returnNumbers = preview?.return_numbers?.length ? preview.return_numbers : [preview?.return_number].filter(Boolean)
                   const draft = arklineGradeASizeDrafts[groupKey] || {}
                   const draftTotal = Object.values(draft).reduce((sum, qty) => sum + Number(qty || 0), 0)
-                  const canFinalize = preview?.ready || ['Reject qty exceeds the received qty for a size.', 'Grade A by size does not match the graded Grade A total.'].includes(preview?.reason)
+                  const canFinalize = preview?.eligible !== false && (preview?.ready || ['Reject qty exceeds the received qty for a size.', 'Grade A by size does not match the graded Grade A total.'].includes(preview?.reason))
                   const hasSizeDifference = (preview?.sizes || []).some((row) => Number(draft[row.size] || 0) !== Math.max(0, Number(row.qty_a || 0)))
                   return (
-                    <div key={groupId} style={{ borderBottom: '1px solid #e2e8f0', paddingBottom: '16px', display: 'grid', gap: '12px', minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-                        <strong style={{ color: '#111827', fontSize: '14px' }}>{preview?.return_number || 'Return receipt'}{preview?.receive_date ? ` / ${preview.receive_date}` : ''}</strong>
-                        <span style={{ color: '#475569', fontSize: '13px' }}>Received {preview?.received_qty ?? '-'} / Grade A {preview?.grade_a_qty ?? '-'} / Reject B/C {preview?.reject_detail_qty ?? '-'}</span>
-                      </div>
-                      {preview?.receipt_group_ids?.length > 1 ? <span style={{ color: '#64748b', fontSize: '12px' }}>{preview.receipt_group_ids.length} receipt entries combined</span> : null}
+                    <div key={groupId} style={{ borderBottom: '1px solid #e2e8f0', paddingBottom: '12px', display: 'grid', gap: '2px', minWidth: 0 }}>
+                      <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        aria-label={`${isExpanded ? 'Collapse' : 'Expand'} Grade A finalization for ${formatShortDateOnly(preview?.receive_date)}`}
+                        onClick={() => setExpandedGradeAReceiptGroups((current) => ({ ...current, [groupKey]: !current[groupKey] }))}
+                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px 16px', border: 0, padding: 0, background: 'transparent', color: '#111827', cursor: 'pointer', textAlign: 'left' }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                          {isExpanded ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+                          <strong style={{ fontSize: '14px' }}>{formatShortDateOnly(preview?.receive_date)}</strong>
+                        </span>
+                        <span style={{ color: '#475569', fontSize: '13px' }}>Received {preview?.received_qty ?? '-'} / Grade A {preview?.grade_a_qty ?? '-'} / Reject B-C {preview?.reject_detail_qty ?? '-'}</span>
+                      </button>
+                      <span style={{ color: '#475569', fontSize: '12px', overflowWrap: 'anywhere' }}>
+                        {returnNumbers.length} Return numbers: {returnNumbers.join(', ') || '-'}
+                      </span>
+                      {isExpanded ? <div style={{ display: 'grid', gap: '12px', paddingTop: '12px', minWidth: 0 }}>
+                      {isConfirming ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: '13px', color: '#475569' }}>Move {preview.grade_a_qty} pcs to Storage Queue?</span>
+                          <button type="button" style={styles.secondaryButton} onClick={() => setConfirmArklineReqcGroupId('')} disabled={isFinalizing}>Cancel</button>
+                          <button type="button" style={styles.primaryButton} onClick={() => handleFinalizeArklineReqcGradeA(groupId)} disabled={isFinalizing || draftTotal !== Number(preview?.grade_a_qty || 0)}>{isFinalizing ? 'Finalizing...' : 'Confirm'}</button>
+                        </div>
+                      ) : (
+                        <button type="button" style={{ ...styles.primaryButton, justifySelf: 'start', ...(!canFinalize || draftTotal !== Number(preview?.grade_a_qty || 0) ? { opacity: 0.55, cursor: 'not-allowed' } : {}) }} disabled={!canFinalize || draftTotal !== Number(preview?.grade_a_qty || 0) || Boolean(finalizingArklineReqcGroupId) || Boolean(preview?.finalization_id)} onClick={() => setConfirmArklineReqcGroupId(groupId)} title={preview?.reason || 'Move Grade A to Storage Queue'}>{preview?.finalization_id ? 'Finalized' : 'Finalize Grade A'}</button>
+                      )}
                       <div style={{ overflowX: 'auto' }}>
                         <table style={{ width: '100%', minWidth: '480px', borderCollapse: 'collapse', fontSize: '13px' }}>
                           <thead><tr style={{ background: '#f8fafc', color: '#475569' }}>
@@ -6372,7 +6395,7 @@ export default function QcDashboardPage() {
                               <td style={{ ...styles.td, textAlign: 'center' }}>{row.rejected_qty ?? '-'}</td>
                               <td style={{ ...styles.td, textAlign: 'center', color: Number(row.qty_a || 0) < 0 ? '#b91c1c' : '#334155' }}>{row.qty_a ?? '-'}</td>
                               <td style={{ ...styles.td, textAlign: 'center', width: '120px' }}>
-                                <input type="number" min="0" step="1" aria-label={`Verified Grade A qty for size ${row.size}`} value={draft[row.size] ?? '0'} disabled={Boolean(preview?.finalization_id)} onChange={(event) => setArklineGradeASizeDrafts((current) => ({ ...current, [groupKey]: { ...(current[groupKey] || {}), [row.size]: event.target.value } }))} style={{ ...styles.input, width: '88px', height: '36px', textAlign: 'center' }} />
+                                <input type="number" min="0" step="1" aria-label={`Verified Grade A qty for size ${row.size}`} value={draft[row.size] ?? '0'} disabled={Boolean(preview?.finalization_id) || preview?.eligible === false} onChange={(event) => setArklineGradeASizeDrafts((current) => ({ ...current, [groupKey]: { ...(current[groupKey] || {}), [row.size]: event.target.value } }))} style={{ ...styles.input, width: '88px', height: '36px', textAlign: 'center' }} />
                               </td>
                             </tr>
                           ))}</tbody>
@@ -6383,15 +6406,7 @@ export default function QcDashboardPage() {
                         {hasSizeDifference || (preview?.sizes || []).some((row) => Number(row.qty_a || 0) < 0) ? <span style={{ color: '#b45309' }}>Check physical sizes: the suggested breakdown does not match the verified allocation.</span> : null}
                       </div>
                       {preview?.reason && !canFinalize ? <span style={{ color: preview.finalization_id ? '#0f766e' : '#b45309', fontSize: '13px' }}>{preview.reason}</span> : null}
-                      {isConfirming ? (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: '13px', color: '#475569' }}>Move {preview.grade_a_qty} pcs to Storage Queue?</span>
-                          <button type="button" style={styles.secondaryButton} onClick={() => setConfirmArklineReqcGroupId('')} disabled={isFinalizing}>Cancel</button>
-                          <button type="button" style={styles.primaryButton} onClick={() => handleFinalizeArklineReqcGradeA(groupId)} disabled={isFinalizing || draftTotal !== Number(preview?.grade_a_qty || 0)}>{isFinalizing ? 'Finalizing...' : 'Confirm'}</button>
-                        </div>
-                      ) : (
-                        <button type="button" style={{ ...styles.primaryButton, ...(!canFinalize || draftTotal !== Number(preview?.grade_a_qty || 0) ? { opacity: 0.55, cursor: 'not-allowed' } : {}) }} disabled={!canFinalize || draftTotal !== Number(preview?.grade_a_qty || 0) || Boolean(finalizingArklineReqcGroupId) || Boolean(preview?.finalization_id)} onClick={() => setConfirmArklineReqcGroupId(groupId)} title={preview?.reason || 'Move Grade A to Storage Queue'}>{preview?.finalization_id ? 'Finalized' : 'Finalize Grade A'}</button>
-                      )}
+                      </div> : null}
                     </div>
                   )
                 })}

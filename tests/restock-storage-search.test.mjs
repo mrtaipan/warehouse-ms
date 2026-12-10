@@ -80,6 +80,9 @@ test('storage search filters by rack group and keeps the existing candidate and 
   const mobMatches = await fetchStorageMatches(supabase, 'ARK01HDO005', 'MOB', 'id,item_name,qty')
   assert.deepEqual(mobMatches.map((row) => row.id), [2])
   assert.ok(calls.slice(4).every((call) => call.filters['rack_location.is_picking_shelf'] === undefined))
+
+  const loanMatches = await fetchStorageMatches(supabase, 'ARK01HDO005', 'ARKLINE', 'id,item_name,qty', { includeArklineShelving: true })
+  assert.deepEqual(loanMatches.map((row) => row.id), [1, 3, 4])
 })
 
 test('concurrent mapping preserves output order and caps active requests', async () => {

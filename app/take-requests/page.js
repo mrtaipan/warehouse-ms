@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/utils/supabase/server'
 import TakeRequestsMobile from '@/components/take-requests-mobile'
+import { loadAccessContext } from '@/utils/access-control'
 
 export default async function TakeRequestsPage() {
   const supabase = await createClient()
@@ -12,5 +13,6 @@ export default async function TakeRequestsPage() {
     redirect('/login?next=/take-requests')
   }
 
-  return <TakeRequestsMobile />
+  const { isAdmin } = await loadAccessContext(supabase, user, 'role')
+  return <TakeRequestsMobile currentUserId={user.id} isAdmin={isAdmin} />
 }

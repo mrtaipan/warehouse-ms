@@ -1,11 +1,12 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/utils/supabase/browser'
 import { useRealtimeRefresh } from '@/utils/supabase/use-realtime-refresh'
 import { fetchStorageMatches, mapWithConcurrency } from '@/utils/restock-storage-search.mjs'
 import { selectStockRowsForSize } from '@/app/dashboard/storage/stock-sizes'
+import { buildOpenLoanTasks, normalizeLoanSku, prioritizeLoanSources } from '@/utils/loan-take-requests.mjs'
 
 const supabase = createClient()
 const TAKE_REQUESTS_TABLE = 'restock_request'
@@ -29,6 +30,36 @@ async function fetchOpenRequests() {
   }
 
   return data || []
+}
+
+async function fetchOpenLoanTasks(currentUserId, isAdmin) {
+  const { data: canManage, error: accessError } = await supabase.rpc('warehouse_loan_can_manage')
+  if (accessError) throw accessError
+  if (!canManage) return []
+
+  const loans = []
+  for (let offset = 0; ; offset += 50) {
+    const { data, error } = await supabase.from('warehouse_loans')
+      .select('id,loan_number,purpose,request_note,requester_id,requester_email,group_code,status,created_at,loan_items:warehouse_loan_items!warehouse_loan_items_loan_id_fkey(id,event_type,request_item_id,sku_id,item_name,size,qty,created_at)')
+      .in('status', ['REQUESTED', 'IN_LOAN', 'RETURN_PENDING'])
+      .order('created_at', { ascending: false })
+      .range(offset, offset + 49)
+    if (error) throw error
+    loans.push(...(data || []))
+    if (!data || data.length < 50) break
+  }
+  const emails = [...new Set(loans.map((loan) => String(loan.requester_email || '').trim().toLowerCase()).filter(Boolean))]
+  const namesByEmail = new Map()
+  for (let offset = 0; offset < emails.length; offset += 100) {
+    const { data, error } = await supabase.from('dir_user_profiles')
+      .select('email,display_name').in('email', emails.slice(offset, offset + 100))
+    if (error) break
+    for (const profile of data || []) namesByEmail.set(String(profile.email).toLowerCase(), profile.display_name)
+  }
+  return buildOpenLoanTasks(loans.map((loan) => ({
+    ...loan,
+    requester_name: namesByEmail.get(String(loan.requester_email || '').toLowerCase()) || String(loan.requester_email || '').split('@')[0] || loan.loan_number,
+  }))).filter((task) => isAdmin || task.requesterId !== currentUserId)
 }
 
 function normalizeText(value) {
@@ -144,6 +175,60 @@ async function fetchSourceOptions(row) {
   return Array.from(new Map(rawOptions.map((item) => [String(item.storageId), item])).values())
 }
 
+async function fetchLoanSourceOptions(row) {
+  const sku = normalizeLoanSku(row.search_term)
+  if (!sku) return []
+  const group = normalizeRequestSource(row.source_type)
+  const stockRows = await fetchStorageMatches(supabase, `${row.search_term} ${row.item_name}`, group, STORAGE_MATCH_COLUMNS, { includeArklineShelving: true })
+  const stock = selectStockRowsForSize(stockRows, row.size)
+    .filter((entry) => Number(entry.qty || 0) > 0 && [entry.sku_id, entry.source_variant_code].some((value) => normalizeLoanSku(value) === sku))
+    .map((entry) => ({
+      value: `STORAGE:${entry.id}`,
+      sourceType: 'STORAGE',
+      sourceId: Number(entry.id),
+      locationType: entry.rack_location?.location_type,
+      label: getLocationLabel(entry.rack_location),
+      qty: Number(entry.qty),
+    }))
+
+  const prefix = String(row.search_term || '').trim().split('-')[0]
+  const queueRows = []
+  if (prefix) {
+    for (let offset = 0; ; offset += 200) {
+      const { data, error } = await supabase.from('pl_packing_items')
+        .select('id,inbound_id,source_variant_code,size_label,qty,koli_sequence')
+        .eq('storage_status', 'queued')
+        .eq('storing_type', group)
+        .ilike('source_variant_code', `${prefix}%`)
+        .order('id')
+        .range(offset, offset + 199)
+      if (error) throw error
+      queueRows.push(...(data || []))
+      if (!data || data.length < 200) break
+    }
+  }
+  const matchingQueue = queueRows.filter((entry) => entry.inbound_id && normalizeLoanSku(entry.source_variant_code) === sku && selectStockRowsForSize([{ size: entry.size_label }], row.size).length > 0)
+  const issuedByQueue = new Map()
+  const queueIds = matchingQueue.map((entry) => entry.id)
+  for (let offset = 0; offset < queueIds.length; offset += 100) {
+    const { data, error } = await supabase.from('warehouse_loan_items')
+      .select('source_pl_packing_item_id,qty')
+      .eq('event_type', 'ISSUE')
+      .in('source_pl_packing_item_id', queueIds.slice(offset, offset + 100))
+    if (error) throw error
+    for (const issue of data || []) issuedByQueue.set(String(issue.source_pl_packing_item_id), Number(issuedByQueue.get(String(issue.source_pl_packing_item_id)) || 0) + Number(issue.qty || 0))
+  }
+  const queue = matchingQueue.map((entry) => ({
+    value: `PL_QUEUE:${entry.id}`,
+    sourceType: 'PL_QUEUE',
+    sourceId: Number(entry.id),
+    locationType: 'STORAGE_QUEUE',
+    label: `Storage Queue / ${entry.koli_sequence ? `Koli ${entry.koli_sequence}` : 'Koli -'}`,
+    qty: Math.max(0, Number(entry.qty || 0) - Number(issuedByQueue.get(String(entry.id)) || 0)),
+  })).filter((entry) => entry.qty > 0)
+  return prioritizeLoanSources([...stock, ...queue])
+}
+
 async function refreshMissingRequestLocations(rows = []) {
   const staleRows = rows.filter((row) => row.destination_area !== 'RETUR_KEEPING' && String(row?.search_term || row?.item_name || '').trim())
 
@@ -184,8 +269,11 @@ async function getCurrentUserEmail() {
   return user?.email || null
 }
 
-export default function TakeRequestsMobile() {
+export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
   const [requests, setRequests] = useState([])
+  const [loanRecommendations, setLoanRecommendations] = useState({})
+  const loanOptionsCache = useRef(new Map())
+  const loanIssueInFlight = useRef(false)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [completingId, setCompletingId] = useState('')
@@ -193,6 +281,7 @@ export default function TakeRequestsMobile() {
   const [actualQty, setActualQty] = useState('')
   const [sourceOptions, setSourceOptions] = useState([])
   const [selectedSourceValue, setSelectedSourceValue] = useState('unrecorded')
+  const [manualLoanSource, setManualLoanSource] = useState('')
   const [loadingSourceOptions, setLoadingSourceOptions] = useState(false)
   const [sourceFilter, setSourceFilter] = useState('all')
   const [error, setError] = useState('')
@@ -204,14 +293,40 @@ export default function TakeRequestsMobile() {
     return requests.filter((row) => normalizeRequestSource(row.source_type) === sourceFilter)
   }, [requests, sourceFilter])
 
-  async function refreshRequests(showSpinner = false) {
+  useEffect(() => {
+    const loans = visibleRequests.filter((row) => row.requestKind === 'LOAN').slice(0, 24)
+    let disposed = false
+    void mapWithConcurrency(loans, 3, async (row) => {
+      try {
+        const cached = loanOptionsCache.current.get(row.id)
+        const options = cached && cached.expiresAt > Date.now() ? cached.options : await fetchLoanSourceOptions(row)
+        if (!cached || cached.expiresAt <= Date.now()) loanOptionsCache.current.set(row.id, { options, expiresAt: Date.now() + 15_000 })
+        return [row.id, { option: options[0] || null, error: '' }]
+      } catch (loadError) {
+        return [row.id, { option: null, error: loadError.message || 'Location lookup failed' }]
+      }
+    }).then((entries) => { if (!disposed) setLoanRecommendations(Object.fromEntries(entries)) })
+    return () => { disposed = true }
+  }, [visibleRequests])
+
+  const refreshRequests = useCallback(async (showSpinner = false) => {
     if (showSpinner) {
       setRefreshing(true)
     }
 
     try {
       const rows = await fetchOpenRequests()
-      setRequests(await refreshMissingRequestLocations(rows))
+      let loanTasks = []
+      let loanLoadError = ''
+      try {
+        loanTasks = await fetchOpenLoanTasks(currentUserId, isAdmin)
+      } catch (loanError) {
+        loanLoadError = `Product Loans could not load: ${loanError.message || 'Please refresh.'}`
+      }
+      const restockRows = await refreshMissingRequestLocations(rows)
+      setRequests([...restockRows.map((row) => ({ ...row, requestKind: 'RESTOCK' })), ...loanTasks]
+        .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))))
+      setError(loanLoadError)
     } catch (loadError) {
       setError(loadError.message || 'Failed to load request list.')
     } finally {
@@ -219,7 +334,7 @@ export default function TakeRequestsMobile() {
         setRefreshing(false)
       }
     }
-  }
+  }, [currentUserId, isAdmin])
 
   useEffect(() => {
     async function initializePage() {
@@ -227,8 +342,7 @@ export default function TakeRequestsMobile() {
       setError('')
 
       try {
-        const rows = await fetchOpenRequests()
-        setRequests(await refreshMissingRequestLocations(rows))
+        await refreshRequests(false)
         setLoading(false)
       } catch (loadError) {
         setError(
@@ -240,7 +354,7 @@ export default function TakeRequestsMobile() {
     }
 
     initializePage()
-  }, [])
+  }, [refreshRequests])
 
   useRealtimeRefresh({
     supabase,
@@ -253,12 +367,21 @@ export default function TakeRequestsMobile() {
     setSelectedRequest(row)
     setActualQty(String(row.qty || ''))
     setSourceOptions([])
-    setSelectedSourceValue(row.destination_area === 'RETUR_KEEPING' || normalizeRequestSource(row.source_type) === 'ARKLINE' ? '' : 'unrecorded')
+    setSelectedSourceValue(row.requestKind === 'LOAN' || row.destination_area === 'RETUR_KEEPING' || normalizeRequestSource(row.source_type) === 'ARKLINE' ? '' : 'unrecorded')
+    setManualLoanSource('')
     setLoadingSourceOptions(true)
     setError('')
     setSuccess('')
 
     try {
+      if (row.requestKind === 'LOAN') {
+        const options = await fetchLoanSourceOptions(row)
+        loanOptionsCache.current.set(row.id, { options, expiresAt: Date.now() + 15_000 })
+        setSourceOptions(options)
+        setSelectedSourceValue(options[0]?.value || '')
+        setActualQty(String(Math.min(Number(row.qty || 0), Number(options[0]?.qty || row.qty || 0))))
+        return
+      }
       if (row.destination_area === 'RETUR_KEEPING') {
         const { data, error: sourceError } = await supabase.rpc('priority_return_source_options', { p_request_id: row.id })
         if (sourceError) throw sourceError
@@ -295,6 +418,7 @@ export default function TakeRequestsMobile() {
     setActualQty('')
     setSourceOptions([])
     setSelectedSourceValue('unrecorded')
+    setManualLoanSource('')
     setLoadingSourceOptions(false)
     setError('')
   }
@@ -317,6 +441,31 @@ export default function TakeRequestsMobile() {
     if (fulfilledQty <= 0) {
       setError('Qty yang diambil harus lebih dari 0.')
       setCompletingId('')
+      return
+    }
+
+    if (selectedRequest.requestKind === 'LOAN') {
+      if (loanIssueInFlight.current) return
+      loanIssueInFlight.current = true
+      try {
+        if (!Number.isInteger(fulfilledQty) || fulfilledQty > requestedQty) throw new Error('Issue qty cannot exceed the remaining loan request.')
+        const source = sourceOptions.find((option) => option.value === selectedSourceValue)
+        if (selectedSourceValue !== 'OTHER' && (!source || fulfilledQty > source.qty)) throw new Error('Choose a source with enough available stock.')
+        if (selectedSourceValue === 'OTHER' && !manualLoanSource.trim()) throw new Error('Enter the location outside WMS.')
+        const { error: issueError } = selectedSourceValue === 'OTHER'
+          ? await supabase.rpc('issue_warehouse_loan_item_other', { p_item_id: selectedRequest.id, p_qty: fulfilledQty, p_source_label: manualLoanSource.trim() })
+          : await supabase.rpc('issue_warehouse_loan_item', { p_item_id: selectedRequest.id, p_source_type: source.sourceType, p_source_id: source.sourceId, p_qty: fulfilledQty })
+        if (issueError) throw issueError
+        loanOptionsCache.current.clear()
+        closeCompleteModal()
+        await refreshRequests(false)
+        setSuccess(`${fulfilledQty} pcs issued for loan ${selectedRequest.loanNumber || ''}.`)
+      } catch (issueError) {
+        setError(issueError.message || 'Failed to issue loan item.')
+      } finally {
+        loanIssueInFlight.current = false
+        setCompletingId('')
+      }
       return
     }
 
@@ -566,18 +715,21 @@ export default function TakeRequestsMobile() {
         {visibleRequests.length === 0 ? (
           <div style={styles.emptyState}>
             {requests.length === 0
-              ? 'No active requests yet. This page updates automatically every few seconds.'
-              : `No ${sourceFilter} requests are active right now.`}
+              ? 'No active requests yet.'
+              : 'No requests match these filters.'}
           </div>
         ) : (
           <div style={styles.requestList}>
             {visibleRequests.map((row) => (
-              <div key={row.id} style={styles.requestCard}>
+              <div key={`${row.requestKind}-${row.id}`} style={styles.requestCard}>
+                {row.requestKind === 'LOAN' ? <span style={styles.loanBadge}>Product Loan · {row.loanNumber}</span> : null}
                 <div style={styles.ownerCard}>
                   <span style={styles.ownerLabel}>For</span>
                   <strong style={styles.ownerValue}>{getRequestForLabel(row)}</strong>
                   <span style={styles.timeText}>{new Date(row.created_at).toLocaleString('id-ID')}</span>
                 </div>
+
+                {row.requestKind === 'LOAN' ? <div style={styles.requestCell}><span style={styles.requestLabel}>Purpose</span><strong style={styles.requestValue}>{row.purpose}</strong></div> : null}
 
                 <div style={styles.requestCell}>
                   <span style={styles.requestLabel}>Item Name</span>
@@ -598,7 +750,11 @@ export default function TakeRequestsMobile() {
 
                 <div style={styles.requestCell}>
                   <span style={styles.requestLabel}>Take from</span>
-                  <strong style={styles.requestValue}>{formatTakeFromLabel(row.take_from)}</strong>
+                  <strong style={styles.requestValue}>{row.requestKind === 'LOAN'
+                    ? loanRecommendations[row.id]?.error || (loanRecommendations[row.id]?.option
+                      ? `${loanRecommendations[row.id].option.label} (${loanRecommendations[row.id].option.qty} pcs) · recommended`
+                      : loanRecommendations[row.id] ? 'No matching WMS stock' : 'Open Issue to view sources')
+                    : formatTakeFromLabel(row.take_from)}</strong>
                 </div>
 
                 {row.note ? (
@@ -614,7 +770,7 @@ export default function TakeRequestsMobile() {
                   style={styles.completeButton}
                   disabled={completingId === row.id}
                 >
-                  {completingId === row.id ? 'Completing...' : 'Complete'}
+                  {completingId === row.id ? 'Processing...' : row.requestKind === 'LOAN' ? 'Issue' : 'Complete'}
                 </button>
               </div>
             ))}
@@ -625,7 +781,7 @@ export default function TakeRequestsMobile() {
           <div style={styles.modalOverlay}>
             <div style={styles.modalCard}>
               <div style={styles.modalHeader}>
-                <h2 style={styles.modalTitle}>Complete Request</h2>
+                <h2 style={styles.modalTitle}>{selectedRequest.requestKind === 'LOAN' ? 'Issue Loan Item' : 'Complete Request'}</h2>
                 <button type="button" onClick={closeCompleteModal} style={styles.modalCloseButton} aria-label="Close request" title="Close request" disabled={completingId === selectedRequest.id}>
                   ×
                 </button>
@@ -636,6 +792,7 @@ export default function TakeRequestsMobile() {
               <p style={styles.modalText}>
                 <strong>For:</strong> {getRequestForLabel(selectedRequest)}
               </p>
+              {selectedRequest.requestKind === 'LOAN' ? <p style={styles.modalText}><strong>Purpose:</strong> {selectedRequest.purpose}</p> : null}
               <p style={styles.modalText}>
                 <strong>Item:</strong> {selectedRequest.item_name}
               </p>
@@ -646,7 +803,7 @@ export default function TakeRequestsMobile() {
                 <strong>Request Qty:</strong> {requestedQtyForDisplay(selectedRequest)}
               </p>
               <p style={styles.modalText}>
-                <strong>Registered Location:</strong> {formatTakeFromLabel(selectedRequest.take_from)}
+                <strong>Registered Location:</strong> {selectedRequest.requestKind === 'LOAN' ? loanRecommendations[selectedRequest.id]?.option?.label || 'Choose a source below' : formatTakeFromLabel(selectedRequest.take_from)}
               </p>
               {selectedRequest.note ? (
                 <div style={styles.modalNoteBox}>
@@ -668,12 +825,12 @@ export default function TakeRequestsMobile() {
                             <input
                               type="radio"
                               name="takeSource"
-                              value={selectedRequest.destination_area === 'RETUR_KEEPING' ? `${option.sourceKind}:${option.sourceId}` : String(option.storageId)}
-                              checked={selectedSourceValue === (selectedRequest.destination_area === 'RETUR_KEEPING' ? `${option.sourceKind}:${option.sourceId}` : String(option.storageId))}
+                              value={selectedRequest.requestKind === 'LOAN' ? option.value : selectedRequest.destination_area === 'RETUR_KEEPING' ? `${option.sourceKind}:${option.sourceId}` : String(option.storageId)}
+                              checked={selectedSourceValue === (selectedRequest.requestKind === 'LOAN' ? option.value : selectedRequest.destination_area === 'RETUR_KEEPING' ? `${option.sourceKind}:${option.sourceId}` : String(option.storageId))}
                               onChange={(event) => setSelectedSourceValue(event.target.value)}
                             />
                             <span style={styles.sourceOptionText}>
-                              {option.label} ({option.qty})
+                              {option.label} ({option.qty} pcs)
                             </span>
                           </label>
                         ))}
@@ -682,7 +839,11 @@ export default function TakeRequestsMobile() {
                           <div style={styles.sourceLoadingBox}>No matching stock in Pallet, Shelving, or Temp. Sales Area.</div>
                         ) : null}
 
-                        {selectedRequest.destination_area !== 'RETUR_KEEPING' && normalizeRequestSource(selectedRequest.source_type) !== 'ARKLINE' ? <label style={styles.sourceOption}>
+                        {selectedRequest.requestKind === 'LOAN' ? <label style={styles.sourceOption}>
+                          <input type="radio" name="takeSource" value="OTHER" checked={selectedSourceValue === 'OTHER'} onChange={(event) => setSelectedSourceValue(event.target.value)} />
+                          <span style={styles.sourceOptionText}>Other location (outside WMS)</span>
+                        </label> : null}
+                        {selectedRequest.requestKind !== 'LOAN' && selectedRequest.destination_area !== 'RETUR_KEEPING' && normalizeRequestSource(selectedRequest.source_type) !== 'ARKLINE' ? <label style={styles.sourceOption}>
                           <input
                             type="radio"
                             name="takeSource"
@@ -692,16 +853,17 @@ export default function TakeRequestsMobile() {
                           />
                           <span style={styles.sourceOptionText}>Location is not found</span>
                         </label> : null}
-                        {selectedRequest.destination_area !== 'RETUR_KEEPING' && normalizeRequestSource(selectedRequest.source_type) === 'ARKLINE' && sourceOptions.length === 0 ? (
+                        {selectedRequest.requestKind !== 'LOAN' && selectedRequest.destination_area !== 'RETUR_KEEPING' && normalizeRequestSource(selectedRequest.source_type) === 'ARKLINE' && sourceOptions.length === 0 ? (
                           <div style={styles.sourceLoadingBox}>No matching Arkline pallet stock.</div>
                         ) : null}
                       </>
                     )}
                   </div>
+                  {selectedRequest.requestKind === 'LOAN' && selectedSourceValue === 'OTHER' ? <input aria-label="Other source location" value={manualLoanSource} onChange={(event) => setManualLoanSource(event.target.value)} maxLength={160} placeholder="Type source location" style={styles.modalInput} /> : null}
                 </div>
 
                 <div style={styles.requestCell}>
-                  <label style={styles.requestLabel}>Actual Take Qty</label>
+                  <label style={styles.requestLabel}>{selectedRequest.requestKind === 'LOAN' ? 'Issue Qty' : 'Actual Take Qty'}</label>
                   <input
                     value={actualQty}
                     onChange={(event) => setActualQty(event.target.value.replace(/\D/g, ''))}
@@ -709,7 +871,7 @@ export default function TakeRequestsMobile() {
                     inputMode="numeric"
                     required
                   />
-                  {selectedRequest.destination_area !== 'RETUR_KEEPING' && Number(actualQty || 0) > requestedQtyForDisplay(selectedRequest) ? (
+                  {selectedRequest.requestKind !== 'LOAN' && selectedRequest.destination_area !== 'RETUR_KEEPING' && Number(actualQty || 0) > requestedQtyForDisplay(selectedRequest) ? (
                     <span style={styles.helperText}>
                       Excess for shelving: {Number(actualQty || 0) - requestedQtyForDisplay(selectedRequest)}
                     </span>
@@ -724,9 +886,9 @@ export default function TakeRequestsMobile() {
                   <button
                     type="submit"
                     style={styles.modalCompleteButton}
-                    disabled={completingId === selectedRequest.id || ((selectedRequest.destination_area === 'RETUR_KEEPING' || normalizeRequestSource(selectedRequest.source_type) === 'ARKLINE') && (loadingSourceOptions || !selectedSourceValue))}
-                    aria-label={completingId === selectedRequest.id ? 'Completing request' : 'Complete request'}
-                    title="Complete request"
+                    disabled={completingId === selectedRequest.id || ((selectedRequest.requestKind === 'LOAN' || selectedRequest.destination_area === 'RETUR_KEEPING' || normalizeRequestSource(selectedRequest.source_type) === 'ARKLINE') && (loadingSourceOptions || !selectedSourceValue))}
+                    aria-label={completingId === selectedRequest.id ? 'Processing request' : selectedRequest.requestKind === 'LOAN' ? 'Issue loan item' : 'Complete request'}
+                    title={selectedRequest.requestKind === 'LOAN' ? 'Issue loan item' : 'Complete request'}
                   >
                     {completingId === selectedRequest.id ? '…' : '✓'}
                   </button>
@@ -876,6 +1038,16 @@ const styles = {
     flexDirection: 'column',
     gap: '14px',
     boxShadow: '0 18px 40px rgba(15, 23, 42, 0.08)',
+  },
+  loanBadge: {
+    alignSelf: 'flex-start',
+    color: '#111827',
+    background: '#eef2f7',
+    border: '1px solid #cbd5e1',
+    borderRadius: '6px',
+    padding: '5px 8px',
+    fontSize: '11px',
+    fontWeight: '800',
   },
   ownerCard: {
     display: 'flex',

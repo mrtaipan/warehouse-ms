@@ -107,7 +107,9 @@ function buildReceivingInspectionCases(rows) {
       rejectReason: '',
       lostReason: '',
       shelvingLocation: '',
+      shelvingLocationId: '',
       shelvingLocationStatus: '',
+      shelvingLocations: [],
     })),
   }))
 }
@@ -144,6 +146,10 @@ function inspectReceivingDecisions(cases, { requireShelvingLookup = false } = {}
       }
       if (requireShelvingLookup && quantities[0] > 0 && ['ARKLINE', 'MOB'].includes(inspectedCase.group) && !line.shelvingLocationStatus) {
         return `${inspectedCase.code}: review the storage destination for ${line.sku} / ${line.size}.`
+      }
+      if (requireShelvingLookup && quantities[0] > 0 && line.shelvingLocationStatus === 'MULTIPLE'
+        && !line.shelvingLocations?.some((location) => String(location.id) === String(line.shelvingLocationId))) {
+        return `${inspectedCase.code}: choose a shelving location for ${line.sku} / ${line.size}.`
       }
     }
   }
@@ -2185,12 +2191,22 @@ export default function ResolutionCenter({ lockedGroup: lockedGroupProp = '' }) 
   }
 
   async function findReturnShelvingLocations(casesToResolve) {
-    const requiredLines = casesToResolve.flatMap((inspectedCase) => (
+    const resetCases = casesToResolve.map((inspectedCase) => ({
+      ...inspectedCase,
+      lines: inspectedCase.lines.map((line) => ({
+        ...line,
+        shelvingLocation: '',
+        shelvingLocationId: '',
+        shelvingLocationStatus: '',
+        shelvingLocations: [],
+      })),
+    }))
+    const requiredLines = resetCases.flatMap((inspectedCase) => (
       ['ARKLINE', 'MOB'].includes(inspectedCase.group)
         ? inspectedCase.lines.filter((line) => Number(line.storedQty || 0) > 0).map((line) => ({ ...line, caseId: inspectedCase.caseId, group: inspectedCase.group }))
         : []
     ))
-    if (!requiredLines.length) return casesToResolve
+    if (!requiredLines.length) return resetCases
 
     const lookupKeys = requiredLines.map((line) => ({
       group: line.group,
@@ -2234,7 +2250,7 @@ export default function ResolutionCenter({ lockedGroup: lockedGroupProp = '' }) 
     if (locationError) throw locationError
     const locationById = new Map((locations || []).map((location) => [String(location.id), location]))
 
-    return casesToResolve.map((inspectedCase) => ({
+    return resetCases.map((inspectedCase) => ({
       ...inspectedCase,
       lines: inspectedCase.lines.map((line) => {
         const match = matchesByLine.find((item) => item.line.key === line.key && String(item.line.caseId) === String(inspectedCase.caseId))
@@ -2243,10 +2259,13 @@ export default function ResolutionCenter({ lockedGroup: lockedGroupProp = '' }) 
           .map((id) => locationById.get(id))
           .filter((location) => location && cleanUpper(location.group_code) === match.line.group && cleanUpper(location.location_type) === 'SHELVING' && location.is_picking_shelf === true)
         const distinct = [...new Map(shelvingLocations.map((location) => [String(location.id), location])).values()]
+        const options = distinct.map((location) => ({ id: String(location.id), label: formatShelvingLocation(location) }))
         return {
           ...line,
-          shelvingLocation: distinct.length === 1 ? formatShelvingLocation(distinct[0]) : '',
+          shelvingLocation: distinct.length === 1 ? options[0].label : '',
+          shelvingLocationId: distinct.length === 1 ? options[0].id : '',
           shelvingLocationStatus: distinct.length === 1 ? 'FOUND' : distinct.length ? 'MULTIPLE' : 'MISSING',
+          shelvingLocations: options,
         }
       }),
     }))
@@ -2293,6 +2312,7 @@ export default function ResolutionCenter({ lockedGroup: lockedGroupProp = '' }) 
           lost_qty: Number(line.lostQty || 0),
           reject_reason: cleanText(line.rejectReason),
           lost_reason: cleanText(line.lostReason),
+          shelving_location_id: line.shelvingLocationId || null,
         })),
       }))
       const { error } = await deliverySupabase.rpc('complete_delivery_return_cases', { p_cases: payload })
@@ -2966,7 +2986,18 @@ export default function ResolutionCenter({ lockedGroup: lockedGroupProp = '' }) 
                 {!inspectedCase.lines.length ? <p className={styles.receivingInspectionEmpty}>No returned products to route.</p> : inspectedCase.lines.map((line) => (
                   <div className={styles.receivingInspectionReviewLine} key={line.key}>
                     <div><strong>{line.productName}</strong><span>{line.sku || 'No SKU'} · Size {line.size || '-'} · {line.expectedQty} unit{line.expectedQty === 1 ? '' : 's'}</span></div>
-                    <div className={styles.receivingInspectionReviewQuantities}>{Number(line.storedQty || 0) > 0 ? <span>Store {line.storedQty} to {['ARKLINE', 'MOB'].includes(inspectedCase.group) && line.shelvingLocationStatus === 'FOUND' ? `Shelving ${line.shelvingLocation}` : 'Shelving Queue'}</span> : null}{Number(line.rejectQty || 0) > 0 ? <span>Reject {line.rejectQty} pending arrangement</span> : null}{Number(line.lostQty || 0) > 0 ? <span>Lost {line.lostQty} recorded</span> : null}</div>
+                    <div className={styles.receivingInspectionReviewQuantities}>
+                      {Number(line.storedQty || 0) > 0 ? <span>Store {line.storedQty} to {['ARKLINE', 'MOB'].includes(inspectedCase.group) && (line.shelvingLocationStatus === 'FOUND' || line.shelvingLocationId) ? `Shelving ${line.shelvingLocations?.find((location) => String(location.id) === String(line.shelvingLocationId))?.label || line.shelvingLocation}` : line.shelvingLocationStatus === 'MULTIPLE' ? 'Choose shelving location' : 'Shelving Queue'}</span> : null}
+                      {Number(line.rejectQty || 0) > 0 ? <span>Reject {line.rejectQty} pending arrangement</span> : null}
+                      {Number(line.lostQty || 0) > 0 ? <span>Lost {line.lostQty} recorded</span> : null}
+                      {Number(line.storedQty || 0) > 0 && line.shelvingLocationStatus === 'MULTIPLE' ? <label className={styles.receivingDestinationChoice}>
+                        <span>Choose shelving location *</span>
+                        <select value={line.shelvingLocationId} required onChange={(event) => updateReceivingInspectionLine(inspectedCase.caseId, line.key, { shelvingLocationId: event.target.value })}>
+                          <option value="">Select shelving location</option>
+                          {line.shelvingLocations.map((location) => <option key={location.id} value={location.id}>{location.label}</option>)}
+                        </select>
+                      </label> : null}
+                    </div>
                   </div>
                 ))}
                 {cleanText(inspectedCase.row.produk_pengganti) ? (

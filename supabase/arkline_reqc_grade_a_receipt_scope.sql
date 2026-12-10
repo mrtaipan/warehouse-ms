@@ -1,22 +1,26 @@
--- One finalization covers all unfinalized receipts for a return batch and date.
+-- Run arkline_reqc_grade_a_new_receipts_only.sql before applying this version.
+-- One finalization covers unfinalized receipts for a PO item and receive date.
 begin;
 
-create table public.arkline_reqc_grade_a_finalization_groups (
+create table if not exists public.arkline_reqc_grade_a_finalization_groups (
   receipt_group_id uuid primary key,
   finalization_id uuid not null references public.arkline_reqc_grade_a_finalizations(id),
   created_at timestamptz not null default now()
 );
 
 insert into public.arkline_reqc_grade_a_finalization_groups (receipt_group_id, finalization_id)
-select receipt_group_id, id from public.arkline_reqc_grade_a_finalizations;
+select receipt_group_id, id from public.arkline_reqc_grade_a_finalizations
+on conflict (receipt_group_id) do nothing;
 
-create index arkline_reqc_grade_a_finalization_groups_finalization_idx
+create index if not exists arkline_reqc_grade_a_finalization_groups_finalization_idx
   on public.arkline_reqc_grade_a_finalization_groups(finalization_id);
 
 alter table public.arkline_reqc_grade_a_finalization_groups enable row level security;
 revoke all on public.arkline_reqc_grade_a_finalization_groups from public, anon, authenticated;
 grant select on public.arkline_reqc_grade_a_finalization_groups to authenticated;
 
+drop policy if exists arkline_reqc_grade_a_finalization_groups_read
+on public.arkline_reqc_grade_a_finalization_groups;
 create policy arkline_reqc_grade_a_finalization_groups_read
 on public.arkline_reqc_grade_a_finalization_groups
 for select to authenticated
@@ -38,6 +42,7 @@ declare
   v_sku text;
   v_model text;
   v_return_number text;
+  v_return_numbers jsonb;
   v_receive_date date;
   v_group_ids uuid[];
   v_receipt_count integer;
@@ -55,6 +60,7 @@ declare
   v_sizes jsonb;
   v_reason text := '';
   v_finalization_id uuid;
+  v_eligible boolean;
   v_adjustment record;
   v_qty integer;
   v_moved integer;
@@ -97,6 +103,11 @@ begin
     select f.received_qty, f.grade_a_qty, f.grade_b_qty, f.grade_c_qty, f.model_name
     into v_received, v_a, v_b, v_c, v_model
     from public.arkline_reqc_grade_a_finalizations f where f.id = v_finalization_id;
+    select coalesce(jsonb_agg(distinct b.return_number order by b.return_number), '[]'::jsonb)
+    into v_return_numbers
+    from public.arkline_po_item_receipts r
+    join public.arkline_qc_return_batches b on b.id = r.source_return_batch_id
+    where r.receipt_group_id = any(v_group_ids);
     select coalesce(jsonb_agg(jsonb_build_object('size', q.size, 'qty_a', q.qty)
       order by q.size), '[]'::jsonb)
     into v_sizes from public.arkline_reqc_grade_a_queue q
@@ -104,21 +115,31 @@ begin
     return jsonb_build_object(
       'receipt_group_id', p_receipt_group_id, 'receipt_group_ids', v_group_ids,
       'return_batch_id', v_batch_id, 'return_number', v_return_number,
+      'return_numbers', v_return_numbers,
       'receive_date', v_receive_date, 'received_qty', v_received,
       'grade_a_qty', v_a, 'grade_b_qty', v_b, 'grade_c_qty', v_c,
       'reject_detail_qty', v_b + v_c, 'model_name', v_model,
       'sizes', v_sizes, 'finalization_id', v_finalization_id,
-      'ready', false, 'reason', 'Grade A was already finalized for this return receipt.');
+      'ready', false, 'reason', 'Grade A was already finalized for these return receipts.');
   end if;
+
+  select bool_and(r.grade_a_finalization_eligible)
+  into v_eligible
+  from public.arkline_po_item_receipts r
+  where r.receipt_group_id = p_receipt_group_id
+    and r.receipt_type = 'REWORK_RETURN';
 
   select array_agg(distinct r.receipt_group_id order by r.receipt_group_id),
     count(*), coalesce(sum(r.received_qty), 0)
   into v_group_ids, v_receipt_count, v_received
   from public.arkline_po_item_receipts r
-  where r.source_return_batch_id = v_batch_id
-    and r.arkline_po_item_id = v_item_id
+  where r.arkline_po_item_id = v_item_id
+    and r.po_id is not distinct from v_po_id
+    and r.sku_induk = v_sku
     and r.receive_date = v_receive_date
     and r.receipt_type = 'REWORK_RETURN'
+    and r.grade_a_finalization_eligible = v_eligible
+    and r.source_return_batch_id is not null
     and r.receipt_group_id is not null
     and not exists (
       select 1 from public.arkline_reqc_grade_a_finalization_groups g
@@ -129,6 +150,12 @@ begin
     v_reason := 'No unfinalized receipt group was found.';
     v_group_ids := array[p_receipt_group_id];
   end if;
+
+  select coalesce(jsonb_agg(distinct b.return_number order by b.return_number), '[]'::jsonb)
+  into v_return_numbers
+  from public.arkline_po_item_receipts r
+  join public.arkline_qc_return_batches b on b.id = r.source_return_batch_id
+  where r.receipt_group_id = any(v_group_ids);
 
   select count(*), count(*) filter (where t.status <> 'done'),
     coalesce(sum(t.allocated_qty), 0), coalesce(sum(t.qty_a), 0),
@@ -220,7 +247,9 @@ begin
   into v_sizes, v_size_a, v_negative_size
   from by_size;
 
-  if v_receipt_count = 0 then
+  if not v_eligible then
+    v_reason := 'Historical return receipt; Grade A finalization is unavailable.';
+  elsif v_receipt_count = 0 then
     v_reason := 'No returned receipt was found.';
   elsif v_task_count = 0 or v_unfinished > 0 then
     v_reason := 'Finish every Re-QC grading task first.';
@@ -241,13 +270,14 @@ begin
   return jsonb_build_object(
     'receipt_group_id', p_receipt_group_id, 'receipt_group_ids', v_group_ids,
     'return_batch_id', v_batch_id, 'return_number', v_return_number,
+    'return_numbers', v_return_numbers,
     'receive_date', v_receive_date, 'arkline_po_item_id', v_item_id,
     'po_id', v_po_id, 'sku_induk', v_sku, 'model_name', v_model,
     'received_qty', v_received, 'grade_a_qty', v_a,
     'grade_b_qty', v_b, 'grade_c_qty', v_c,
     'reject_detail_qty', v_detail_b + v_detail_c,
     'sizes', v_sizes, 'finalization_id', null,
-    'ready', v_reason = '', 'reason', v_reason
+    'eligible', v_eligible, 'ready', v_reason = '', 'reason', v_reason
   );
 end;
 $$;
@@ -266,9 +296,9 @@ begin
     raise exception 'Not allowed to finalize Arkline Re-QC Grade A';
   end if;
 
-  -- Serialize concurrent finalizations for the same return batch and receipt date.
+  -- Serialize concurrent finalizations for the same PO item and receipt date.
   perform pg_advisory_xact_lock(hashtextextended(
-    (select r.source_return_batch_id::text || ':' || r.receive_date::text
+    (select r.arkline_po_item_id::text || ':' || r.receive_date::text
      from public.arkline_po_item_receipts r
      where r.receipt_group_id = p_receipt_group_id
        and r.receipt_type = 'REWORK_RETURN' limit 1), 0));
