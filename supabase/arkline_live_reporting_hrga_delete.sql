@@ -18,9 +18,26 @@ $$;
 revoke all on function public.live_reporting_can_delete_session() from public, anon;
 grant execute on function public.live_reporting_can_delete_session() to authenticated;
 
+create or replace function public.live_reporting_can_delete_owned_session(target_host_profile_id text)
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select public.live_reporting_can_delete_session()
+    or (
+      target_host_profile_id is not null
+      and target_host_profile_id = public.live_reporting_current_profile_id()
+    );
+$$;
+
+revoke all on function public.live_reporting_can_delete_owned_session(text) from public, anon;
+grant execute on function public.live_reporting_can_delete_owned_session(text) to authenticated;
+
 create or replace function public.arkline_live_reporting_before_delete_session()
 returns trigger
 language plpgsql
+security definer
 set search_path = ''
 as $$
 declare
@@ -28,8 +45,8 @@ declare
   previous_session_id bigint;
   previous_gross_amount numeric(18,2);
 begin
-  if not public.live_reporting_can_delete_session() then
-    raise exception 'Only an admin or HRGA can delete live sessions';
+  if not public.live_reporting_can_delete_owned_session(old.host_profile_id) then
+    raise exception 'Only an admin, HRGA, or the host who entered this session can delete it';
   end if;
 
   if old.live_run_id is not null then
@@ -67,7 +84,7 @@ drop policy if exists "authenticated_delete_arkline_live_reporting_sessions"
   on public.arkline_live_reporting_sessions;
 create policy "authenticated_delete_arkline_live_reporting_sessions"
 on public.arkline_live_reporting_sessions for delete to authenticated
-using (public.live_reporting_can_delete_session());
+using (public.live_reporting_can_delete_owned_session(host_profile_id));
 
 drop policy if exists "authenticated_delete_arkline_live_reporting_credits"
   on public.arkline_live_reporting_credits;

@@ -1364,8 +1364,8 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
       }))
       const { error: saveError } = await supabase.rpc('create_arkline_qc_rejection_storage_batch', {
         p_storage_number: trimmedStorageNumber,
-        p_po_id: first.poId,
-        p_arkline_po_item_id: first.poItemId,
+        p_po_id: first.poId || null,
+        p_arkline_po_item_id: first.poItemId || null,
         p_sku_induk: first.skuInduk,
         p_model_name: first.modelName,
         p_supplier_name: first.supplierName || '',

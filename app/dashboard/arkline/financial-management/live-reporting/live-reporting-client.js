@@ -327,7 +327,10 @@ export default function LiveReportingClient({ mobile = false, mobileView = 'entr
 
   const canView = access.financialManagementLiveReportingView
   const canSubmit = access.financialManagementLiveReportingAdd
-  const canDeleteSessions = profile?.email?.toLowerCase() === ADMIN_EMAIL || profile?.role === 'hrga'
+  const canDeleteAllSessions = profile?.email?.toLowerCase() === ADMIN_EMAIL || profile?.role === 'hrga'
+  const canDeleteHostSession = (item) => canDeleteAllSessions || (
+    profile?.role === 'arkline_host' && String(profile?.id || '') === String(item?.session_host_profile_id || '')
+  )
 
   function updateProductDraft(fieldPrefix, value) {
     const matched = findProductByInput(products, value)
@@ -688,6 +691,8 @@ export default function LiveReportingClient({ mobile = false, mobileView = 'entr
     return latest
   }, [sessions])
 
+  const showDeleteColumn = canDeleteAllSessions || filteredSelectedHostCredits.some(canDeleteHostSession)
+
   function openHostDetail(hostName) {
     setDetailFilters(createDetailFilters())
     setDetailToday(getTodayDateValue())
@@ -696,7 +701,7 @@ export default function LiveReportingClient({ mobile = false, mobileView = 'entr
   }
 
   async function deleteHostSession(item) {
-    if (!canDeleteSessions || !item.session_id || deletingSessionId) return
+    if (!canDeleteHostSession(item) || !item.session_id || deletingSessionId) return
     const partnerNotice = item.session_type === 'PAIRING' ? ' Both hosts will lose their credit for this session.' : ''
     if (!window.confirm(`Delete this ${item.sales_channel} session on ${formatDate(item.session_date)}?${partnerNotice} This cannot be undone.`)) return
 
@@ -1637,7 +1642,7 @@ export default function LiveReportingClient({ mobile = false, mobileView = 'entr
                     <th>Wearing Product</th>
                     <th>Partner Product</th>
                     <th>Credit</th>
-                    {canDeleteSessions ? <th>Action</th> : null}
+                    {showDeleteColumn ? <th>Action</th> : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -1654,20 +1659,22 @@ export default function LiveReportingClient({ mobile = false, mobileView = 'entr
                       <td>{item.wearing_product_sku || '-'}</td>
                       <td>{item.partner_wearing_product_sku || '-'}</td>
                       <td>{formatCurrency(item.credited_amount)}</td>
-                      {canDeleteSessions ? <td>
-                        <button
-                          type="button"
-                          className={styles.detailDeleteButton}
-                          onClick={() => deleteHostSession(item)}
-                          disabled={Boolean(deletingSessionId) || (Boolean(item.live_run_id) && String(latestSessionByRun.get(String(item.live_run_id))?.id) !== String(item.session_id))}
-                          title={item.live_run_id && String(latestSessionByRun.get(String(item.live_run_id))?.id) !== String(item.session_id) ? 'Only the latest checkpoint can be deleted' : 'Delete session and its credits'}
-                        >{deletingSessionId === item.session_id ? 'Deleting...' : 'Delete'}</button>
+                      {showDeleteColumn ? <td>
+                        {canDeleteHostSession(item) ? (
+                          <button
+                            type="button"
+                            className={styles.detailDeleteButton}
+                            onClick={() => deleteHostSession(item)}
+                            disabled={Boolean(deletingSessionId) || (Boolean(item.live_run_id) && String(latestSessionByRun.get(String(item.live_run_id))?.id) !== String(item.session_id))}
+                            title={item.live_run_id && String(latestSessionByRun.get(String(item.live_run_id))?.id) !== String(item.session_id) ? 'Only the latest checkpoint can be deleted' : 'Delete session and its credits'}
+                          >{deletingSessionId === item.session_id ? 'Deleting...' : 'Delete'}</button>
+                        ) : null}
                       </td> : null}
                     </tr>
                   ))}
                   {!filteredSelectedHostCredits.length ? (
                     <tr>
-                      <td colSpan={canDeleteSessions ? 10 : 9} className={styles.detailEmptyCell}>{hasHostDetailFilters(detailFilters) ? 'No sessions match the selected filters.' : 'No sessions in the last 7 days.'}</td>
+                      <td colSpan={showDeleteColumn ? 10 : 9} className={styles.detailEmptyCell}>{hasHostDetailFilters(detailFilters) ? 'No sessions match the selected filters.' : 'No sessions in the last 7 days.'}</td>
                     </tr>
                   ) : null}
                 </tbody>
