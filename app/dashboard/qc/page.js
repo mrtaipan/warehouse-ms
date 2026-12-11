@@ -1943,6 +1943,7 @@ export default function QcDashboardPage() {
   const [confirmArklineReqcGroupId, setConfirmArklineReqcGroupId] = useState('')
   const [finalizingArklineReqcGroupId, setFinalizingArklineReqcGroupId] = useState('')
   const [arklineGradeASizeDrafts, setArklineGradeASizeDrafts] = useState({})
+  const [arklineGradeAFinalizationError, setArklineGradeAFinalizationError] = useState(null)
   const [expandedGradeAReceiptGroups, setExpandedGradeAReceiptGroups] = useState({})
 
   useEffect(() => {
@@ -3162,6 +3163,7 @@ export default function QcDashboardPage() {
     if (!rejectDetailSummary || qcMode !== 're_qc' || reQcSource !== 'arkline' || !selectedRejectReceiptGroupKey) {
       setArklineReqcGradeAPreviews({})
       setConfirmArklineReqcGroupId('')
+      setArklineGradeAFinalizationError(null)
       return
     }
 
@@ -3196,17 +3198,17 @@ export default function QcDashboardPage() {
     const sizeDraft = arklineGradeASizeDrafts[groupKey] || {}
     const sizeAllocation = Object.entries(sizeDraft).map(([size, qty]) => ({ size, qty: Number(qty || 0) }))
     if (sizeAllocation.reduce((sum, row) => sum + row.qty, 0) !== Number(preview?.grade_a_qty || 0)) {
-      setRejectDetailError('Grade A size quantities must match the Grade A total before finalizing.')
+      setArklineGradeAFinalizationError({ groupId, message: 'Grade A size quantities must match the Grade A total before finalizing.' })
       return
     }
     setFinalizingArklineReqcGroupId(groupId)
-    setRejectDetailError('')
+    setArklineGradeAFinalizationError(null)
     const { error: finalizeError } = await supabase.rpc('finalize_arkline_reqc_grade_a_manual', {
       p_receipt_group_id: groupId,
       p_size_allocation: sizeAllocation,
     })
     if (finalizeError) {
-      setRejectDetailError(finalizeError.message)
+      setArklineGradeAFinalizationError({ groupId, message: finalizeError.message })
     } else {
       const groupIds = arklineReqcGradeAPreviews[groupId]?.receipt_group_ids || [groupId]
       const previews = await Promise.all(groupIds.map(async (receiptGroupId) => {
@@ -6335,7 +6337,7 @@ export default function QcDashboardPage() {
               renderReadOnlyRejectSection(
                 'gradeAFinalization',
                 'Grade A Finalization',
-                `${selectedRejectReceiptGroupIds.length} receipt groups`,
+                `${new Set(selectedRejectReceiptGroupIds.map((groupId) => arklineReqcGradeAPreviews[groupId]?.receive_date).filter(Boolean)).size} arrival dates`,
                 <div style={{ display: 'grid', gap: '16px' }}>
                 {selectedRejectReceiptGroupIds.filter((groupId) => {
                   const receiptGroupIds = arklineReqcGradeAPreviews[groupId]?.receipt_group_ids
@@ -6351,6 +6353,7 @@ export default function QcDashboardPage() {
                   const draftTotal = Object.values(draft).reduce((sum, qty) => sum + Number(qty || 0), 0)
                   const canFinalize = preview?.eligible !== false && (preview?.ready || ['Reject qty exceeds the received qty for a size.', 'Grade A by size does not match the graded Grade A total.'].includes(preview?.reason))
                   const hasSizeDifference = (preview?.sizes || []).some((row) => Number(draft[row.size] || 0) !== Math.max(0, Number(row.qty_a || 0)))
+                  const finalizationError = arklineGradeAFinalizationError?.groupId === groupId ? arklineGradeAFinalizationError.message : ''
                   return (
                     <div key={groupId} style={{ borderBottom: '1px solid #e2e8f0', paddingBottom: '12px', display: 'grid', gap: '2px', minWidth: 0 }}>
                       <button
@@ -6370,6 +6373,7 @@ export default function QcDashboardPage() {
                         {returnNumbers.length} Return numbers: {returnNumbers.join(', ') || '-'}
                       </span>
                       {isExpanded ? <div style={{ display: 'grid', gap: '12px', paddingTop: '12px', minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px 16px', flexWrap: 'wrap', minWidth: 0 }}>
                       {isConfirming ? (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                           <span style={{ fontSize: '13px', color: '#475569' }}>Move {preview.grade_a_qty} pcs to Storage Queue?</span>
@@ -6377,8 +6381,10 @@ export default function QcDashboardPage() {
                           <button type="button" style={styles.primaryButton} onClick={() => handleFinalizeArklineReqcGradeA(groupId)} disabled={isFinalizing || draftTotal !== Number(preview?.grade_a_qty || 0)}>{isFinalizing ? 'Finalizing...' : 'Confirm'}</button>
                         </div>
                       ) : (
-                        <button type="button" style={{ ...styles.primaryButton, justifySelf: 'start', ...(!canFinalize || draftTotal !== Number(preview?.grade_a_qty || 0) ? { opacity: 0.55, cursor: 'not-allowed' } : {}) }} disabled={!canFinalize || draftTotal !== Number(preview?.grade_a_qty || 0) || Boolean(finalizingArklineReqcGroupId) || Boolean(preview?.finalization_id)} onClick={() => setConfirmArklineReqcGroupId(groupId)} title={preview?.reason || 'Move Grade A to Storage Queue'}>{preview?.finalization_id ? 'Finalized' : 'Finalize Grade A'}</button>
+                        <button type="button" style={{ ...styles.primaryButton, ...(!canFinalize || draftTotal !== Number(preview?.grade_a_qty || 0) ? { opacity: 0.55, cursor: 'not-allowed' } : {}) }} disabled={!canFinalize || draftTotal !== Number(preview?.grade_a_qty || 0) || Boolean(finalizingArklineReqcGroupId) || Boolean(preview?.finalization_id)} onClick={() => { setArklineGradeAFinalizationError(null); setConfirmArklineReqcGroupId(groupId) }} title={preview?.reason || 'Move Grade A to Storage Queue'}>{preview?.finalization_id ? 'Finalized' : 'Finalize Grade A'}</button>
                       )}
+                      {finalizationError || (preview?.reason && !canFinalize) ? <span role={finalizationError ? 'alert' : undefined} style={{ color: finalizationError ? '#b91c1c' : preview?.finalization_id ? '#0f766e' : '#b45309', fontSize: '13px', overflowWrap: 'anywhere', minWidth: 0 }}>{finalizationError || preview.reason}</span> : null}
+                      </div>
                       <div style={{ overflowX: 'auto' }}>
                         <table style={{ width: '100%', minWidth: '480px', borderCollapse: 'collapse', fontSize: '13px' }}>
                           <thead><tr style={{ background: '#f8fafc', color: '#475569' }}>
@@ -6405,7 +6411,6 @@ export default function QcDashboardPage() {
                         <strong style={{ color: draftTotal === Number(preview?.grade_a_qty || 0) ? '#0f766e' : '#b91c1c' }}>Entered by size: {draftTotal} / Grade A {preview?.grade_a_qty || 0}</strong>
                         {hasSizeDifference || (preview?.sizes || []).some((row) => Number(row.qty_a || 0) < 0) ? <span style={{ color: '#b45309' }}>Check physical sizes: the suggested breakdown does not match the verified allocation.</span> : null}
                       </div>
-                      {preview?.reason && !canFinalize ? <span style={{ color: preview.finalization_id ? '#0f766e' : '#b45309', fontSize: '13px' }}>{preview.reason}</span> : null}
                       </div> : null}
                     </div>
                   )

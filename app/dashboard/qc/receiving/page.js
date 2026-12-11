@@ -1835,7 +1835,7 @@ export default function QcReceivingPage() {
           .order('receive_date', { ascending: false }),
         supabase
           .from('arkline_qc_return_batches')
-          .select('id, return_number, round_number, status'),
+          .select('id, return_number, round_number, status, sku_induk, model_name_snapshot, po_id'),
         supabase
           .from('dir_user_profiles')
           .select('id, email, display_name, role, is_qc_active, qc_active_date')
@@ -2142,10 +2142,36 @@ export default function QcReceivingPage() {
     [arklinePoItems, reworkPoItemIds]
   )
   const visibleArklinePoOptions = useMemo(
-    () => (qcMode === 're_qc' ? arklinePoOptions.filter((po) => reworkPoIds.has(String(po.id).trim().toUpperCase())) : arklinePoOptions),
-    [arklinePoOptions, qcMode, reworkPoIds]
+    () => qcMode === 're_qc'
+      ? [
+          ...arklinePoOptions.filter((po) => reworkPoIds.has(String(po.id).trim().toUpperCase())),
+          ...(arklineReworkReceipts.some((receipt) => !receipt.po_id && !receipt.arkline_po_item_id) ? [{ id: '__NO_PO__', po_number: 'No PO' }] : []),
+        ]
+      : arklinePoOptions,
+    [arklinePoOptions, arklineReworkReceipts, qcMode, reworkPoIds]
   )
   const arklinePoItemOptions = useMemo(() => {
+    if (qcMode === 're_qc' && selectedArklinePoId === '__NO_PO__') {
+      const productsBySku = new Map(arklineProducts.map((product) => [String(product.parent_sku || '').trim().toUpperCase(), product]))
+      const batchesById = new Map(arklineReturnBatches.map((batch) => [String(batch.id), batch]))
+      const products = new Map()
+      arklineReworkReceipts.filter((receipt) => !receipt.po_id && !receipt.arkline_po_item_id).forEach((receipt) => {
+        const batch = batchesById.get(String(receipt.source_return_batch_id || ''))
+        const sku = String(receipt.sku_induk || batch?.sku_induk || '').trim().toUpperCase()
+        if (!sku || products.has(sku)) return
+        const product = productsBySku.get(sku)
+        products.set(sku, {
+          key: `no-po:${sku}`,
+          id: null,
+          sku_induk: sku,
+          model_name: product?.model_name || batch?.model_name_snapshot || sku,
+          model_color: product?.model_color || 'ARKLINE PRODUCT',
+          photo_url: product?.photo_url || '',
+          po_label: 'No PO',
+        })
+      })
+      return [...products.values()].sort((a, b) => a.model_name.localeCompare(b.model_name))
+    }
     if (!selectedArklinePo) {
       return []
     }
@@ -2164,7 +2190,7 @@ export default function QcReceivingPage() {
       .map((row) => normalizeArklinePoItem(row, arklineProductsById, selectedArklinePo.po_number))
       .filter(Boolean)
       .sort((a, b) => a.model_name.localeCompare(b.model_name))
-  }, [arklinePoItems, arklineProductsById, qcMode, reworkPoItemIds, selectedArklinePo])
+  }, [arklinePoItems, arklineProducts, arklineProductsById, arklineReturnBatches, arklineReworkReceipts, qcMode, reworkPoItemIds, selectedArklinePo, selectedArklinePoId])
   const selectedArklinePoItem =
     arklinePoItemOptions.find((item) => item.key === selectedArklinePoItemKey) || null
   const isMaterialQcMode = qcMode === 'arkline' && arklinePlannerMode === 'po' && arklineQcTarget === 'material'
@@ -2201,7 +2227,9 @@ export default function QcReceivingPage() {
 
     const groups = new Map()
     arklineReworkReceipts
-      .filter((receipt) => String(receipt.arkline_po_item_id || '') === String(selectedArklinePoItem.id))
+      .filter((receipt) => selectedArklinePoId === '__NO_PO__'
+        ? !receipt.po_id && !receipt.arkline_po_item_id && String(receipt.sku_induk || '').trim().toUpperCase() === selectedArklinePoItem.sku_induk
+        : String(receipt.arkline_po_item_id || '') === String(selectedArklinePoItem.id))
       .forEach((receipt) => {
         const groupId = String(receipt.receipt_group_id || receipt.id || '')
         if (!groupId) return
@@ -2234,7 +2262,7 @@ export default function QcReceivingPage() {
         }
       })
       .sort((a, b) => Number(a.roundNumber || 0) - Number(b.roundNumber || 0))
-  }, [arklineQcItems, arklineReturnBatchById, arklineReworkReceipts, selectedArklinePoItem])
+  }, [arklineQcItems, arklineReturnBatchById, arklineReworkReceipts, selectedArklinePoId, selectedArklinePoItem])
   const selectedArklineReworkSource =
     arklineReworkSources.find((source) => source.id === selectedArklineReworkSourceId) || null
   const isArklineMode = qcMode === 'arkline' || qcMode === 're_qc'
@@ -2337,7 +2365,7 @@ export default function QcReceivingPage() {
       : arklinePlannerMode === 'po' && selectedArklinePoItem
         ? arklineQcItems.filter(
           (item) =>
-              String(item.po_id || '').trim().toUpperCase() === selectedArklinePoCode &&
+              String(item.po_id || '').trim().toUpperCase() === (selectedArklinePoId === '__NO_PO__' ? '' : selectedArklinePoCode) &&
               String(item.arkline_po_item_id || '').trim() === selectedArklinePoItemId &&
               (isReQcMode && selectedArklineReworkSourceId
                 ? String(item.source_receipt_group_id || '') === selectedArklineReworkSourceId
@@ -2696,7 +2724,7 @@ export default function QcReceivingPage() {
 
     const matchingPlanRows = arklineQcItems.filter(
       (task) =>
-        String(task.arkline_po_item_id || '') === String(selectedArklinePoItem.id) &&
+        String(task.arkline_po_item_id || '') === String(selectedArklinePoItem.id || '') &&
         String(task.source_receipt_group_id || '') === source.id
     )
     const hydratedPlanRows = hydrateArklinePlanRows(
@@ -3424,7 +3452,7 @@ export default function QcReceivingPage() {
           }
 
           const basePayload = {
-            po_id: arklinePlannerMode === 'po' ? String(selectedArklinePo?.id || '').trim().toUpperCase() || null : null,
+            po_id: arklinePlannerMode === 'po' && selectedArklinePoId !== '__NO_PO__' ? String(selectedArklinePo?.id || '').trim().toUpperCase() || null : null,
             arkline_po_item_id: arklinePlannerMode === 'po' ? row.source_id || selectedArklinePoItem?.id || null : null,
             sku_induk:
               arklinePlannerMode === 'po'
