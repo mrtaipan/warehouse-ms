@@ -6633,7 +6633,7 @@ export default function StorageOverviewPage() {
             canManage={Boolean(storageAccess.productLoansEdit)}
             canRequest={Boolean(storageAccess.productLoansAdd)}
             openNewRequestOnMount={initialLoanRequestOpen && Boolean(storageAccess.productLoansAdd)}
-            lockedGroup={lockedStorageGroup}
+            defaultGroup={lockedStorageGroup || 'MOB'}
             storageRows={storageRows}
             queueRows={storageQueueRows}
             locations={rackLocations}

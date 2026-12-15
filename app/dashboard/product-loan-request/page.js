@@ -39,7 +39,7 @@ export default async function ProductLoanRequestPage() {
     canManage={false}
     canRequest={canRequest}
     isAdmin={isAdmin}
-    lockedGroup={lockedGroup}
+    defaultGroup={lockedGroup || 'MOB'}
     arklineProducts={arklineProducts}
     openNewRequestOnMount
     requestOnly

@@ -57,7 +57,7 @@ async function loadLoanEvents(loanIds) {
   }
 }
 
-export default function WarehouseLoansClient({ currentUserId, canManage, canRequest = false, isAdmin = false, userProfilesByEmail = {}, lockedGroup = '', storageRows = [], queueRows = [], locations = [], arklineProducts = [], onStockChanged, openNewRequestOnMount = false, requestOnly = false }) {
+export default function WarehouseLoansClient({ currentUserId, canManage, canRequest = false, isAdmin = false, userProfilesByEmail = {}, lockedGroup = '', defaultGroup = 'MOB', storageRows = [], queueRows = [], locations = [], arklineProducts = [], onStockChanged, openNewRequestOnMount = false, requestOnly = false }) {
   const router = useRouter()
   const [cases, setCases] = useState([])
   const [events, setEvents] = useState([])
@@ -80,7 +80,7 @@ export default function WarehouseLoansClient({ currentUserId, canManage, canRequ
   const [showStatusGuide, setShowStatusGuide] = useState(false)
   const statusGuideCloseRef = useRef(null)
   const [formError, setFormError] = useState('')
-  const [group, setGroup] = useState(lockedGroup || 'MOB')
+  const [group, setGroup] = useState(lockedGroup || defaultGroup)
   const [purpose, setPurpose] = useState('')
   const [requestNote, setRequestNote] = useState('')
   const [arklineQuery, setArklineQuery] = useState('')
@@ -196,7 +196,7 @@ export default function WarehouseLoansClient({ currentUserId, canManage, canRequ
     setExistingLoanId('')
     setEligibleLoans([])
     setEligibleLoansError('')
-    setGroup(lockedGroup || 'MOB')
+    setGroup(lockedGroup || defaultGroup)
     setPurpose('')
     setRequestNote('')
     setArklineQuery('')
@@ -211,7 +211,7 @@ export default function WarehouseLoansClient({ currentUserId, canManage, canRequ
     if (mode === requestMode) return
     setRequestMode(mode)
     setExistingLoanId('')
-    setGroup(lockedGroup || 'MOB')
+    setGroup(lockedGroup || defaultGroup)
     setPurpose('')
     setRequestNote('')
     setNewPurposeName('')
