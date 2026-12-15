@@ -10,6 +10,7 @@ import { getRolePermissionCodes } from '@/utils/role-permissions'
 import { getProfileByAuthenticatedUser } from '@/utils/user-profiles'
 import { useRealtimeRefresh } from '@/utils/supabase/use-realtime-refresh'
 import { createStorageMovementGroupResolver } from '@/utils/storage-movement-group.mjs'
+import { getStorageQueueLoadScope } from '@/utils/storage-queue-access.mjs'
 import ProductDirectoryClient from '../daftar-barang/product-directory-client'
 import ShelvingUploadClient from '../shelving-upload-client'
 import ArklineRejectionStoragePanel from '@/components/arkline-rejection-storage-panel'
@@ -922,7 +923,7 @@ async function fetchPutawayQueueRows() {
 
   return data || []
 }
-async function fetchAllStorageQueueRows() {
+async function fetchAllStorageQueueRows({ includeArkline }) {
   const allRows = []
   let from = 0
 
@@ -986,7 +987,7 @@ async function fetchAllStorageQueueRows() {
     resultOffset += BATCH_SIZE
   }
 
-  for (let offset = 0; ; offset += BATCH_SIZE) {
+  for (let offset = 0; includeArkline; offset += BATCH_SIZE) {
     const { data, error } = await supabase
       .from('arkline_reqc_grade_a_queue')
       .select('id, finalization_id, size, qty, created_at, finalization:finalization_id (receipt_group_id, po_id, sku_induk, model_name, finalized_by, finalized_at, return_batch:return_batch_id (return_number))')
@@ -1537,12 +1538,15 @@ export default function StorageOverviewPage() {
       }
 
       if (forceStorage) staticStorageCache.delete('rack-locations')
+      const queueScope = getStorageQueueLoadScope(storageAccessRef.current)
       const [rackData, storageData, rejectRows, restockRows, queueRows, temporaryRows, movementRows, putawayRows, breakdownRows, variantRows, inboundData, arklineProductRows, brandData, categoryData, profileRows, storageBundleData] = await Promise.all([
         fetchAllRackLocations(),
         fetchAllWarehouseStorage({ force: forceStorage }),
         fetchAllRejectStorageRows(),
         fetchAllRestockHistory(),
-        fetchAllStorageQueueRows(),
+        queueScope.loadQueue
+          ? fetchAllStorageQueueRows(queueScope)
+          : Promise.resolve([]),
         fetchTemporarySalesItems(),
         fetchStorageMovementHistory(),
         fetchPutawayQueueRows(),
