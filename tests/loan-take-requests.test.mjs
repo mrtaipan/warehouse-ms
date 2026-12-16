@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildOpenLoanTasks, prioritizeLoanSources } from '../utils/loan-take-requests.mjs'
+import { buildLoanRejectOptions, buildOpenLoanTasks, prioritizeLoanSources } from '../utils/loan-take-requests.mjs'
 
 test('open loan work includes only qty not already issued or cancelled', () => {
   const loans = [{
@@ -40,4 +40,27 @@ test('partially issued loans remain visible after status changes to in loan', ()
   }])
   assert.equal(tasks.length, 1)
   assert.equal(tasks[0].qty, 2)
+})
+
+test('reject fallback recommends koli 48 while keeping other matching koli selectable', () => {
+  const options = buildLoanRejectOptions([
+    { koli_number: 'Koli 52', source_ids: ['source-52'], available_qty: 8 },
+    { koli_number: 'R-048', source_ids: ['source-48-a', 'source-48-b'], available_qty: 3 },
+    { koli_number: 'Koli 47', source_ids: ['source-47'], available_qty: 12 },
+  ])
+
+  assert.deepEqual(options.map((option) => option.koliNumber), ['R-048', 'Koli 52', 'Koli 47'])
+  assert.deepEqual(options[0].sourceIds, ['source-48-a', 'source-48-b'])
+  assert.equal(options[0].label, 'Reject Storage / Koli R-048')
+})
+
+test('reject fallback recommends the largest available koli when koli 48 is absent', () => {
+  const options = buildLoanRejectOptions([
+    { koli_number: 'Koli 9', source_ids: ['source-9'], available_qty: 20 },
+    { koli_number: 'Koli 51', source_ids: ['source-51'], available_qty: 1 },
+    { koli_number: 'Koli 50', source_ids: ['source-50'], available_qty: 4 },
+    { koli_number: 'Koli 99', source_ids: [], available_qty: 9 },
+  ])
+
+  assert.deepEqual(options.map((option) => option.koliNumber), ['Koli 51', 'Koli 50', 'Koli 9'])
 })

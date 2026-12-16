@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { createPortal } from 'react-dom'
 import { createClient } from '@/utils/supabase/browser'
 import { stockSizesMatch } from '@/app/dashboard/storage/stock-sizes'
+import { availableLoanStorageRows } from '@/utils/loan-source-availability.mjs'
 import styles from './warehouse-loans-client.module.css'
 
 const supabase = createClient()
@@ -373,11 +374,12 @@ export default function WarehouseLoansClient({ currentUserId, canManage, canRequ
   }
 
   function sourceOptions(item, caseGroup) {
-    const stock = storageRows.filter((row) => {
+    const matchingStock = storageRows.filter((row) => {
       const location = row.location
-      return location?.group_code === caseGroup && qty(row.qty) > 0 && stockSizesMatch(row.size, item.size)
+      return location?.group_code === caseGroup && stockSizesMatch(row.size, item.size)
         && [row.sku_id, row.source_variant_code].some((value) => cleanSku(value) === cleanSku(item.sku_id))
-    }).map((row) => ({ key: `STORAGE:${row.id}`, label: `${formatSourceLocation(row.location)} (${qty(row.qty)} pcs)`, isShelf: row.location?.location_type === 'SHELVING' }))
+    })
+    const stock = availableLoanStorageRows(matchingStock).map((row) => ({ key: `STORAGE:${row.id}`, label: `${formatSourceLocation(row.location)} (${row.availableQty} pcs)`, isShelf: row.location?.location_type === 'SHELVING' }))
     const queue = queueRows.filter((row) => {
       if (row.storage_status !== 'queued' || row.storing_type !== caseGroup || !row.inbound_id) return false
       return stockSizesMatch(row.size_label, item.size)

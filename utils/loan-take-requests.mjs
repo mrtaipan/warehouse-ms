@@ -36,3 +36,42 @@ export function prioritizeLoanSources(options) {
   const rank = (option) => option.sourceType === 'PL_QUEUE' ? 2 : option.locationType === 'SHELVING' ? 0 : 1
   return [...options].sort((a, b) => rank(a) - rank(b) || b.qty - a.qty || a.label.localeCompare(b.label))
 }
+
+export function rejectKoliSequence(value) {
+  const match = String(value || '').trim().match(/(\d+)\s*$/)
+  return match ? Number(match[1]) : -1
+}
+
+export function formatRejectKoliLabel(value) {
+  const koli = String(value || '').trim()
+  if (!koli) return 'Reject Storage / Koli -'
+  return `Reject Storage / ${/^koli\b/i.test(koli) ? koli : `Koli ${koli}`}`
+}
+
+export function buildLoanRejectOptions(rows = []) {
+  return rows
+    .map((row) => {
+      const sourceIds = Array.isArray(row.source_ids) ? row.source_ids.map(String).filter(Boolean) : []
+      const qty = Math.max(0, Number(row.available_qty || 0))
+      const koliNumber = String(row.koli_number || '').trim()
+      return {
+        value: `REJECT_KOLI:${sourceIds[0] || koliNumber}`,
+        sourceType: 'REJECT_KOLI',
+        sourceId: sourceIds[0] || null,
+        sourceIds,
+        locationType: 'REJECT_STORAGE',
+        label: formatRejectKoliLabel(koliNumber),
+        koliNumber,
+        qty,
+      }
+    })
+    .filter((option) => option.sourceIds.length > 0 && option.qty > 0)
+    .sort((left, right) => {
+      const leftSequence = rejectKoliSequence(left.koliNumber)
+      const rightSequence = rejectKoliSequence(right.koliNumber)
+      const leftPreferred = leftSequence === 48
+      const rightPreferred = rightSequence === 48
+      if (leftPreferred !== rightPreferred) return leftPreferred ? -1 : 1
+      return rightSequence - leftSequence || right.qty - left.qty || right.label.localeCompare(left.label, undefined, { numeric: true })
+    })
+}

@@ -6,7 +6,8 @@ import { createClient } from '@/utils/supabase/browser'
 import { useRealtimeRefresh } from '@/utils/supabase/use-realtime-refresh'
 import { fetchStorageMatches, mapWithConcurrency } from '@/utils/restock-storage-search.mjs'
 import { selectStockRowsForSize } from '@/app/dashboard/storage/stock-sizes'
-import { buildOpenLoanTasks, normalizeLoanSku, prioritizeLoanSources } from '@/utils/loan-take-requests.mjs'
+import { buildLoanRejectOptions, buildOpenLoanTasks, normalizeLoanSku, prioritizeLoanSources } from '@/utils/loan-take-requests.mjs'
+import { availableLoanStorageRows } from '@/utils/loan-source-availability.mjs'
 
 const supabase = createClient()
 const TAKE_REQUESTS_TABLE = 'restock_request'
@@ -180,15 +181,16 @@ async function fetchLoanSourceOptions(row) {
   if (!sku) return []
   const group = normalizeRequestSource(row.source_type)
   const stockRows = await fetchStorageMatches(supabase, `${row.search_term} ${row.item_name}`, group, STORAGE_MATCH_COLUMNS, { includeArklineShelving: true })
-  const stock = selectStockRowsForSize(stockRows, row.size)
-    .filter((entry) => Number(entry.qty || 0) > 0 && [entry.sku_id, entry.source_variant_code].some((value) => normalizeLoanSku(value) === sku))
+  const matchingStock = selectStockRowsForSize(stockRows, row.size)
+    .filter((entry) => [entry.sku_id, entry.source_variant_code].some((value) => normalizeLoanSku(value) === sku))
+  const stock = availableLoanStorageRows(matchingStock)
     .map((entry) => ({
       value: `STORAGE:${entry.id}`,
       sourceType: 'STORAGE',
       sourceId: Number(entry.id),
       locationType: entry.rack_location?.location_type,
       label: getLocationLabel(entry.rack_location),
-      qty: Number(entry.qty),
+      qty: entry.availableQty,
     }))
 
   const prefix = String(row.search_term || '').trim().split('-')[0]
@@ -226,7 +228,12 @@ async function fetchLoanSourceOptions(row) {
     label: `Storage Queue / ${entry.koli_sequence ? `Koli ${entry.koli_sequence}` : 'Koli -'}`,
     qty: Math.max(0, Number(entry.qty || 0) - Number(issuedByQueue.get(String(entry.id)) || 0)),
   })).filter((entry) => entry.qty > 0)
-  return prioritizeLoanSources([...stock, ...queue])
+  const wmsOptions = prioritizeLoanSources([...stock, ...queue])
+  if (wmsOptions.length > 0) return wmsOptions
+
+  const { data: rejectRows, error: rejectError } = await supabase.rpc('list_warehouse_loan_reject_sources', { p_item_id: row.id })
+  if (rejectError) throw rejectError
+  return buildLoanRejectOptions(rejectRows || [])
 }
 
 async function refreshMissingRequestLocations(rows = []) {
@@ -454,7 +461,9 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
         if (selectedSourceValue === 'OTHER' && !manualLoanSource.trim()) throw new Error('Enter the location outside WMS.')
         const { error: issueError } = selectedSourceValue === 'OTHER'
           ? await supabase.rpc('issue_warehouse_loan_item_other', { p_item_id: selectedRequest.id, p_qty: fulfilledQty, p_source_label: manualLoanSource.trim() })
-          : await supabase.rpc('issue_warehouse_loan_item', { p_item_id: selectedRequest.id, p_source_type: source.sourceType, p_source_id: source.sourceId, p_qty: fulfilledQty })
+          : source.sourceType === 'REJECT_KOLI'
+            ? await supabase.rpc('issue_warehouse_loan_item_reject', { p_item_id: selectedRequest.id, p_source_ids: source.sourceIds, p_qty: fulfilledQty })
+            : await supabase.rpc('issue_warehouse_loan_item', { p_item_id: selectedRequest.id, p_source_type: source.sourceType, p_source_id: source.sourceId, p_qty: fulfilledQty })
         if (issueError) throw issueError
         loanOptionsCache.current.clear()
         closeCompleteModal()
@@ -753,7 +762,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
                   <strong style={styles.requestValue}>{row.requestKind === 'LOAN'
                     ? loanRecommendations[row.id]?.error || (loanRecommendations[row.id]?.option
                       ? `${loanRecommendations[row.id].option.label} (${loanRecommendations[row.id].option.qty} pcs) · recommended`
-                      : loanRecommendations[row.id] ? 'No matching WMS stock' : 'Open Issue to view sources')
+                      : loanRecommendations[row.id] ? 'No matching WMS in stock & reject storage' : 'Open Issue to view sources')
                     : formatTakeFromLabel(row.take_from)}</strong>
                 </div>
 
