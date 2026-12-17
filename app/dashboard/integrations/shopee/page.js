@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { shopeeAdmin } from '@/lib/shopee/admin'
-import { shopeeConfig } from '@/lib/shopee/client'
+import { shopeeConfig, shopeeConfigIssues } from '@/lib/shopee/client'
 import { createAdminClient } from '@/utils/supabase/admin'
 import styles from './page.module.css'
 
@@ -25,6 +25,11 @@ export default async function ShopeePage({ searchParams }) {
       <h2>Koneksi toko</h2>
       {status && <p role="status">{messages[status] || 'Status tidak dikenal.'}</p>}
       {!configured && <p>Konfigurasi server belum lengkap. Periksa environment variables.</p>}
+      {!configured && shopeeConfigIssues().length > 0 && <ul>
+        {shopeeConfigIssues().map(issue => <li key={issue.name}>
+          {issue.name} · {issue.reason === 'missing' ? 'Belum diisi' : 'Format tidak valid'}
+        </li>)}
+      </ul>}
       {error && <p>Database koneksi belum tersedia. Jalankan migrasi Supabase.</p>}
       <form action="/api/shopee/connect" method="post">
         <button disabled={!configured || !!error}>Connect Shopee</button>
