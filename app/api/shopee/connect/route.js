@@ -18,7 +18,7 @@ export async function POST(request) {
   const state = randomBytes(32).toString('hex')
   const sandbox = config.baseUrl !== 'https://partner.shopeemobile.com'
   const url = new URL(sandbox
-    ? 'https://open.test-stable.shopee.com/auth'
+    ? 'https://open.sandbox.test-stable.shopee.com/auth'
     : 'https://open.shopee.com/auth')
   url.searchParams.set('auth_type', 'seller')
   url.searchParams.set('partner_id', config.partnerId)
