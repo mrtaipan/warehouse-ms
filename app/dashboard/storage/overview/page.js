@@ -20,7 +20,8 @@ import StorageLocationGuide, { StorageLocationHelpButton } from '@/components/st
 import StorageMovementGuide from '@/components/storage-movement-guide'
 import StockOpnameClient from '@/components/stock-opname-client'
 import storageGuideStyles from '@/components/storage-location-guide.module.css'
-import RejectStorageRelease, { getReleasedQtyBySource, loadRejectStorageOutbounds, RejectStorageReleaseHistory } from '@/components/reject-storage-release'
+import RejectStorageRelease, { getReleasedQtyBySource, loadRejectStorageOutbounds } from '@/components/reject-storage-release'
+import StorageReleaseHistory from '@/components/storage-release-history'
 import rejectReleaseStyles from '@/components/reject-storage-release.module.css'
 import arklineReportStyles from '@/app/dashboard/qc/retur-report/retur-report.module.css'
 
@@ -41,7 +42,7 @@ const TEMPORARY_SALES_LEGACY_SELECT_COLUMNS = 'id, source_warehouse_storage_id, 
 const STORAGE_BUNDLE_SELECT_COLUMNS = 'id, bundle_code, bundle_name, bundle_unit_qty, storing_type, is_size_dependent, status'
 const STORAGE_BUNDLE_COMPONENT_SELECT_COLUMNS = 'id, bundle_id, sku, product_name, size_label, allocated_qty'
 const STORAGE_MOVEMENT_SELECT_COLUMNS = 'id, warehouse_storage_id, temporary_sales_item_id, movement_type, qty, from_location_label, to_location_label, item_name, size, sku_id, created_by, created_at, temporary_item:warehouse_temporary_sales_items(group_code)'
-const PUTAWAY_QUEUE_SELECT_COLUMNS = 'id, restock_request_id, source_storage_id, source_location_label, source_pl_packing_item_id, sku_id, source_variant_code, item_name, size, group_code, qty, target_rack_location_id, status, notes, created_at, created_by, stored_at, stored_by'
+const PUTAWAY_QUEUE_SELECT_COLUMNS = 'id, restock_request_id, source_storage_id, source_location_label, source_pl_packing_item_id, sku_id, item_name, size, group_code, qty, target_rack_location_id, status, notes, created_at, created_by, stored_at, stored_by'
 const WAREHOUSE_STORAGE_BASE_SELECT_COLUMNS = 'id, rack_location_id, source_pl_packing_item_id, source_variant_code, sku_id, item_name, size, qty, notes, created_at, updated_at'
 const WAREHOUSE_STORAGE_CATEGORY_SELECT_COLUMNS = `${WAREHOUSE_STORAGE_BASE_SELECT_COLUMNS}, category_id`
 const WAREHOUSE_STORAGE_SELECT_COLUMNS = `${WAREHOUSE_STORAGE_CATEGORY_SELECT_COLUMNS}, brand_code`
@@ -1319,7 +1320,7 @@ export default function StorageOverviewPage() {
   const initialRejectStorageSource = searchParams.get('source') === 'arkline' ? 'arkline' : 'regular'
   const initialListMode = initialMode === 'queueing-area' ? 'queue'
     : initialMode === 'temporary-area' ? 'temporary-sales'
-      : ['history', 'movement-history', 'queue', 'temporary-sales', 'temporary-retur', 'putaway-queue', 'product-directory', 'stock-opname', 'reject-storage', 'loans', 'packaging-supplies'].includes(initialMode) ? initialMode : 'stock'
+      : ['history', 'movement-history', 'release-history', 'queue', 'temporary-sales', 'temporary-retur', 'putaway-queue', 'product-directory', 'stock-opname', 'reject-storage', 'loans', 'packaging-supplies'].includes(initialMode) ? initialMode : 'stock'
   const initialRegisterOpen = searchParams.get('register') === '1'
   const initialLoanRequestOpen = searchParams.get('action') === 'new-loan'
   const initialProductSearch = String(searchParams.get('q') || searchParams.get('search') || '').trim().toUpperCase()
@@ -1330,7 +1331,6 @@ export default function StorageOverviewPage() {
   const [rejectReleaseError, setRejectReleaseError] = useState('')
   const [rejectReleaseReady, setRejectReleaseReady] = useState(false)
   const [rejectReleaseEntryId, setRejectReleaseEntryId] = useState(null)
-  const [rejectHistoryOpen, setRejectHistoryOpen] = useState(false)
   const [rejectStorageSource, setRejectStorageSource] = useState(initialRejectStorageSource)
   const [arklineRejectViewMode, setArklineRejectViewMode] = useState('koli')
   const [restockHistoryRows, setRestockHistoryRows] = useState([])
@@ -1829,7 +1829,7 @@ export default function StorageOverviewPage() {
       )
     )
   }, [canEditRejectStorage, storageAccess.currentUserEmail, storageAccess.currentUserId, storageAccess.isAdmin])
-  const rejectToolbarButtonCount = (canAddRejectStorage ? 1 : 0) + (canEditRejectStorage ? 2 : 0) + 3
+  const rejectToolbarButtonCount = (canAddRejectStorage ? 1 : 0) + (canEditRejectStorage ? 2 : 0) + 2
   const temporaryAreaBadgeCounts = useMemo(() => temporarySalesRows.reduce((counts, row) => {
     if (Number(row.qty_in_area || 0) <= 0) return counts
     const areaType = normalizeFilterValue(row.area_type || 'SALES')
@@ -1862,8 +1862,9 @@ export default function StorageOverviewPage() {
     () => [
       storageAccess.pickHistory ? ['history', 'Pick History'] : null,
       storageAccess.movementHistory ? ['movement-history', 'Movement History'] : null,
+      canViewRejectStorage ? ['release-history', 'Release History'] : null,
     ].filter(Boolean),
-    [storageAccess.movementHistory, storageAccess.pickHistory]
+    [canViewRejectStorage, storageAccess.movementHistory, storageAccess.pickHistory]
   )
   const storageTabItems = useMemo(
     () => [
@@ -1911,7 +1912,7 @@ export default function StorageOverviewPage() {
   const visibleStorageLocationTabMode = ['queue', 'putaway-queue'].includes(visibleListMode) ? 'queueing-area'
     : isTemporaryAreaMode ? 'temporary-area' : visibleListMode
   const isStorageLocationMode = storageLocationTabItems.some(([mode]) => mode === visibleStorageLocationTabMode)
-  const isStorageHistoryMode = ['history', 'movement-history'].includes(visibleListMode)
+  const isStorageHistoryMode = ['history', 'movement-history', 'release-history'].includes(visibleListMode)
   const visiblePrimaryTabMode = isStorageLocationMode
     ? 'storage-location'
     : isStorageHistoryMode
@@ -4275,7 +4276,7 @@ export default function StorageOverviewPage() {
         currentItem = getStorageItemDisplayName(entry)
         const itemName = entry.item_name || '-'
         const itemSize = normalizeSizeValue(entry.size) || null
-        const itemSku = entry.sku_id || entry.source_variant_code || null
+        const itemSku = entry.sku_id || null
         const existingRow = workingStorageEntries.find((row) => (
           String(row.rack_location_id) === String(location.id) &&
           normalizeFilterValue(row.sku_id) === normalizeFilterValue(itemSku) &&
@@ -4291,7 +4292,7 @@ export default function StorageOverviewPage() {
           : await supabase.from('warehouse_storage').insert({
             rack_location_id: location.id,
             source_pl_packing_item_id: entry.source_pl_packing_item_id || null,
-            source_variant_code: entry.source_variant_code || itemSku,
+            source_variant_code: itemSku,
             sku_id: itemSku,
             item_name: itemName,
             size: itemSize,
@@ -6461,7 +6462,7 @@ export default function StorageOverviewPage() {
                     mode === 'storage-location'
                       ? (isStorageLocationMode ? visibleListMode : storageLocationTabItems[0]?.[0] || 'stock')
                       : mode === 'storage-history'
-                        ? (isStorageHistoryMode ? visibleListMode : 'history')
+                        ? (isStorageHistoryMode ? visibleListMode : storageHistoryTabItems[0]?.[0] || 'history')
                       : mode
                   )
                   setStockPage(1)
@@ -6526,10 +6527,7 @@ export default function StorageOverviewPage() {
         ) : null}
         {isStorageHistoryMode ? (
           <div style={styles.storageWorkspaceTabs} aria-label="Storage History views">
-            {[
-              ['history', 'Pick History'],
-              ['movement-history', 'Movement History'],
-            ].map(([mode, label]) => (
+            {storageHistoryTabItems.map(([mode, label]) => (
               <button
                 key={mode}
                 type="button"
@@ -6647,8 +6645,10 @@ export default function StorageOverviewPage() {
           />
         ) : visibleListMode === 'packaging-supplies' ? (
           <PackagingSuppliesClient canReorder={Boolean(storageAccess.canReorderPackaging)} qrItemId={searchParams.get('packaging_item')} />
+        ) : visibleListMode === 'release-history' ? (
+          <StorageReleaseHistory regularItems={regularReleaseItems} allowRegular={!storageAccess.arklineStockOnly} getReleasedBy={getDisplayNameByEmail} />
         ) : visibleListMode === 'reject-storage' && rejectStorageSource === 'arkline' ? (
-          <ArklineRejectionStoragePanel userEmail={storageAccess.currentUserEmail} userProfilesByEmail={userProfilesByEmail} canAdd={canAddRejectStorage} canRelease={canEditRejectStorage} storageViewMode={arklineRejectViewMode} />
+          <ArklineRejectionStoragePanel userEmail={storageAccess.currentUserEmail} canAdd={canAddRejectStorage} canRelease={canEditRejectStorage} storageViewMode={arklineRejectViewMode} />
         ) : (
           <>
         {isTemporaryAreaMode ? (
@@ -7056,13 +7056,6 @@ export default function StorageOverviewPage() {
               </button>
             </div>
           ) : null}
-          {visibleListMode === 'reject-storage' && rejectStorageSource === 'regular' ? (
-            <div style={styles.rejectToolbarActionField}>
-              <button type="button" className={rejectReleaseStyles.historyButton} onClick={() => setRejectHistoryOpen(true)} title="Release History" aria-label="Release History">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l3 2" /></svg>
-              </button>
-            </div>
-          ) : null}
           {visibleListMode === 'movement-history' ? (
             <div style={styles.field}>
               <label htmlFor="storage-movement-group-filter" style={styles.label}>Group</label>
@@ -7144,7 +7137,7 @@ export default function StorageOverviewPage() {
         >
           <div style={{ ...styles.field, ...styles.typeField }}>
             <label style={styles.label}>Storage Type</label>
-            <div style={styles.typeToggleGroup}>
+            <div style={{ ...styles.typeToggleGroup, height: '36px', minHeight: '36px', boxSizing: 'border-box' }}>
               {[
                 ['PALLET', 'Pallet'],
                 ['SHELVING', 'Shelving'],
@@ -7164,6 +7157,9 @@ export default function StorageOverviewPage() {
                   style={{
                     ...styles.typeToggleButton,
                     ...(filters.locationType === option ? styles.typeToggleButtonActive : {}),
+                    height: '100%',
+                    minHeight: 0,
+                    boxSizing: 'border-box',
                   }}
                 >
                   {label}
@@ -7789,7 +7785,7 @@ export default function StorageOverviewPage() {
                       <input type="checkbox" checked={selectedPutawayIds.includes(String(entry.id))} onChange={(event) => togglePutawaySelection(entry, event.target.checked)} disabled={Boolean(selectedPutawayGroup && normalizeFilterValue(entry.group_code) !== selectedPutawayGroup)} title={selectedPutawayGroup && normalizeFilterValue(entry.group_code) !== selectedPutawayGroup ? `Only ${selectedPutawayGroup} items can be selected together` : undefined} style={styles.rowCheckbox} aria-label={`Select ${getStorageItemDisplayName(entry)}`} />
                     </td> : null}
                     <td style={styles.td}>{getStorageItemDisplayName(entry)}</td>
-                    <td style={styles.td}>{entry.sku_id || entry.source_variant_code || '-'}</td>
+                    <td style={styles.td}>{entry.sku_id || '-'}</td>
                     <td style={styles.td}>{entry.size || '-'}</td>
                     <td style={styles.td}>{entry.group_code || '-'}</td>
                     <td style={styles.td}>{entry.qty}</td>
@@ -7836,7 +7832,7 @@ export default function StorageOverviewPage() {
 
                   return (
                     <Fragment key={group.koliNumber}>
-                      <tr style={styles.rejectKoliGroupRow}>
+                      <tr className={arklineReportStyles.storageParentRow}>
                         <td style={styles.td}>
                           <input
                             type="checkbox"
@@ -7847,15 +7843,14 @@ export default function StorageOverviewPage() {
                           />
                         </td>
                         <td style={styles.td}>
-                          <button
-                            type="button"
-                            onClick={() => toggleRejectKoliExpanded(group.koliNumber)}
-                            style={styles.rejectKoliExpandButton}
-                            aria-expanded={isExpanded}
-                          >
-                            <span style={styles.rejectKoliChevron}>{isExpanded ? 'v' : '>'}</span>
-                            <strong style={styles.rejectKoliNumberText}>{group.koliNumber}</strong>
-                          </button>
+                          <div className={arklineReportStyles.storageKoliCell}>
+                            <button type="button" className={arklineReportStyles.storageTableToggle}
+                              onClick={() => toggleRejectKoliExpanded(group.koliNumber)}
+                              aria-expanded={isExpanded} aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${group.koliNumber}`}>
+                              {isExpanded ? '-' : '+'}
+                            </button>
+                            <strong>{group.koliNumber}</strong>
+                          </div>
                         </td>
                         <td style={styles.td}>
                           <span style={styles.cellMeta}>{group.rows.length} item(s)</span>
@@ -7872,18 +7867,19 @@ export default function StorageOverviewPage() {
                         </td>
                       </tr>
                       {isExpanded ? (
-                        <tr>
-                          <td style={styles.rejectKoliDetailCell} colSpan={6}>
-                            <table style={styles.rejectDetailTable}>
+                        <tr className={arklineReportStyles.storageExpandedRow}>
+                          <td colSpan={6}>
+                            <div className={arklineReportStyles.storageNestedPanel}>
+                            <table className={`${arklineReportStyles.table} ${arklineReportStyles.storageProductTable}`}>
                               <thead>
                                 <tr>
-                                  <th style={{ ...styles.rejectDetailTh, ...styles.rejectDetailProductTh }}>Product</th>
-                                  <th style={styles.rejectDetailTh}>Size</th>
-                                  <th style={styles.rejectDetailTh}>Category</th>
-                                  <th style={styles.rejectDetailTh}>Available Qty</th>
-                                  <th style={styles.rejectDetailTh}>Grade</th>
-                                  <th style={styles.rejectDetailTh}>Reject Note</th>
-                                  {canEditRejectStorage ? <th style={styles.rejectDetailTh}>Action</th> : null}
+                                  <th>Product</th>
+                                  <th>Size</th>
+                                  <th>Category</th>
+                                  <th className={arklineReportStyles.centerNumberCell}>Available Qty</th>
+                                  <th>Grade</th>
+                                  <th>Reject Note</th>
+                                  {canEditRejectStorage ? <th>Action</th> : null}
                                 </tr>
                               </thead>
                               <tbody>
@@ -7893,14 +7889,14 @@ export default function StorageOverviewPage() {
 
                                   return (
                                     <tr key={entry.id}>
-                                      <td style={{ ...styles.rejectDetailTd, ...styles.rejectDetailProductTd }}>{entry.product_name || '-'}</td>
-                                      <td style={styles.rejectDetailTd}>{entry.size || '-'}</td>
-                                      <td style={styles.rejectDetailTd}>{categoryLabel}</td>
-                                      <td style={styles.rejectDetailTd}>{entry.available_qty}</td>
-                                      <td style={styles.rejectDetailTd}>{entry.grade || '-'}</td>
-                                      <td style={styles.rejectDetailTd}>{entry.reject_note || '-'}</td>
+                                      <td>{entry.product_name || '-'}</td>
+                                      <td>{entry.size || '-'}</td>
+                                      <td>{categoryLabel}</td>
+                                      <td className={arklineReportStyles.centerNumberCell}>{entry.available_qty}</td>
+                                      <td>{entry.grade || '-'}</td>
+                                      <td>{entry.reject_note || '-'}</td>
                                       {canEditRejectStorage ? (
-                                        <td style={{ ...styles.rejectDetailTd, verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                                        <td style={{ verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                                             <button
                                               type="button"
@@ -7952,6 +7948,7 @@ export default function StorageOverviewPage() {
                                 })}
                               </tbody>
                             </table>
+                            </div>
                           </td>
                         </tr>
                       ) : null}
@@ -7963,10 +7960,8 @@ export default function StorageOverviewPage() {
           </div>
         ) : null}
 
-        {rejectHistoryOpen && visibleListMode === 'reject-storage' && rejectStorageSource === 'regular' ? <RejectStorageReleaseHistory rows={rejectOutbounds} items={regularReleaseItems} onClose={() => setRejectHistoryOpen(false)} getReleasedBy={getDisplayNameByEmail} /> : null}
-
         {rejectReleaseEntryId && visibleListMode === 'reject-storage' && rejectStorageSource === 'regular' ? (
-          <RejectStorageRelease sourceType="REGULAR" items={regularReleaseItems} outbounds={rejectOutbounds} initialItemId={rejectReleaseEntryId === 'all' ? '' : rejectReleaseEntryId} onSaved={refreshRejectOutbounds} onClose={() => setRejectReleaseEntryId(null)} />
+          <RejectStorageRelease sourceType="REGULAR" items={regularReleaseItems} initialItemId={rejectReleaseEntryId === 'all' ? '' : rejectReleaseEntryId} onSaved={refreshRejectOutbounds} onClose={() => setRejectReleaseEntryId(null)} />
         ) : null}
 
         {visibleListMode === 'history' ? filteredHistoryRows.length === 0 ? (

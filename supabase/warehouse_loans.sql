@@ -333,9 +333,9 @@ begin
     values(v_pl_source_id,v_request.sku_id,v_request.sku_id,v_request.item_name,v_request.size,v_category_id,v_loan.group_code,
       'SALES','Returned from loan '||v_loan.id::text,p_qty,'IN_TEMPORARY_AREA',v_email);
   elsif p_destination='SHELVING_QUEUE' then
-    insert into public.warehouse_shelving_queue(sku_id,source_variant_code,item_name,size,group_code,qty,
+    insert into public.warehouse_shelving_queue(sku_id,item_name,size,group_code,qty,
       status,notes,created_by)
-    values(v_request.sku_id,v_request.sku_id,v_request.item_name,v_request.size,v_loan.group_code,p_qty,
+    values(v_request.sku_id,v_request.item_name,v_request.size,v_loan.group_code,p_qty,
       'WAITING_SHELVING','Returned from loan '||v_loan.id::text,v_email);
   elsif p_destination='RE_QC' then
     insert into public.reqc_queue(sku_id,source_variant_code,item_name,size,category_id,brand_code,group_code,qty,status,notes,created_by)

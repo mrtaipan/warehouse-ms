@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { createClient } from '@/utils/supabase/browser'
 import ArklineReturReportClient from '@/app/dashboard/qc/retur-report/arkline-retur-report-client'
-import RejectStorageRelease, { getReleasedQtyBySource, loadRejectStorageOutbounds, RejectStorageReleaseHistory } from '@/components/reject-storage-release'
+import RejectStorageRelease, { getReleasedQtyBySource, loadRejectStorageOutbounds } from '@/components/reject-storage-release'
 import releaseStyles from '@/components/reject-storage-release.module.css'
 
 const supabase = createClient()
@@ -19,18 +19,11 @@ async function loadAllRows(table, columns = '*') {
   }
 }
 
-export default function ArklineRejectionStoragePanel({ userEmail, userProfilesByEmail = {}, canAdd = false, canRelease = false, storageViewMode }) {
+export default function ArklineRejectionStoragePanel({ userEmail, canAdd = false, canRelease = false, storageViewMode }) {
   const [data, setData] = useState({ storages: [], registrationProducts: [], rejectReasons: [], releaseItems: [], outbounds: [], releaseReady: false, releaseError: '' })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [releaseOpen, setReleaseOpen] = useState(false)
-  const [historyOpen, setHistoryOpen] = useState(false)
-  const displayReleasedBy = (email) => {
-    const normalizedEmail = String(email || '').trim().toLowerCase()
-    if (!normalizedEmail) return '-'
-    return userProfilesByEmail[normalizedEmail] || normalizedEmail.split('@')[0]
-  }
-
   const refresh = useCallback(async () => {
     try {
       const [batches, lines, reasons, products, releaseState] = await Promise.all([
@@ -112,6 +105,7 @@ export default function ArklineRejectionStoragePanel({ userEmail, userProfilesBy
             sku: batch?.sku_induk || '',
             size: line.size,
             grade: line.grade,
+            sourceType: batch?.source_type || 'QC_REJECT',
             available: batch?.status === 'STORED' ? Math.max(0, Number(line.qty || 0) - Number(releasedByLine.get(String(line.id)) || 0)) : 0,
           }
         }),
@@ -150,13 +144,9 @@ export default function ArklineRejectionStoragePanel({ userEmail, userProfilesBy
         {canRelease ? <button type="button" className={releaseStyles.releaseButton} onClick={() => setReleaseOpen(true)} disabled={!data.releaseReady || !data.releaseItems.some((item) => item.available > 0)} title="Release from Koli" aria-label="Release from Koli">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14" /><path d="m12 6 6 6-6 6" /><path d="M20 4v16" /></svg>
         </button> : null}
-        <button type="button" className={releaseStyles.historyButton} onClick={() => setHistoryOpen(true)} title="Release History" aria-label="Release History">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l3 2" /></svg>
-        </button>
       </>}
     />
-    {releaseOpen ? <RejectStorageRelease sourceType="ARKLINE" items={data.releaseItems} outbounds={data.outbounds} onSaved={refresh} onClose={() => setReleaseOpen(false)} /> : null}
-    {historyOpen ? <RejectStorageReleaseHistory rows={data.outbounds} items={data.releaseItems} onClose={() => setHistoryOpen(false)} getReleasedBy={displayReleasedBy} /> : null}
+    {releaseOpen ? <RejectStorageRelease sourceType="ARKLINE" items={data.releaseItems} onSaved={refresh} onClose={() => setReleaseOpen(false)} /> : null}
     </>
   )
 }

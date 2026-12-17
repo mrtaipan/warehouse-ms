@@ -238,10 +238,10 @@ begin
 
         if not v_routed_to_shelving then
           insert into public.warehouse_shelving_queue (
-            delivery_return_item_id, source_location_label, sku_id, source_variant_code,
+            delivery_return_item_id, source_location_label, sku_id,
             item_name, size, group_code, qty, notes, created_by
           ) values (
-            v_item_id, 'CUSTOMER RETURN / ' || v_case.kode_kejadian, v_sku, v_sku,
+            v_item_id, 'CUSTOMER RETURN / ' || v_case.kode_kejadian, v_sku,
             v_product_name, v_size, v_group, v_stored_qty,
             'Return case ' || v_case.kode_kejadian, v_actor
           );

@@ -8,7 +8,6 @@ create table if not exists public.warehouse_shelving_queue (
   source_location_label text null,
   source_pl_packing_item_id bigint null,
   sku_id text null,
-  source_variant_code text null,
   item_name text not null,
   size text null,
   group_code text not null default 'MOB',

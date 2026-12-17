@@ -353,12 +353,12 @@ begin
   select * into queue_row from public.reqc_queue where id = result_row.reqc_queue_id;
   insert into public.warehouse_shelving_queue (
     source_storage_id, source_location_label, source_pl_packing_item_id,
-    sku_id, source_variant_code, item_name, size, group_code, qty,
+    sku_id, item_name, size, group_code, qty,
     status, notes, created_by, reqc_result_id
   ) values (
     queue_row.source_warehouse_storage_id, queue_row.source_location_label,
-    queue_row.source_pl_packing_item_id, queue_row.sku_id,
-    queue_row.source_variant_code, queue_row.item_name, queue_row.size,
+    queue_row.source_pl_packing_item_id, coalesce(nullif(btrim(queue_row.sku_id), ''), nullif(btrim(queue_row.source_variant_code), '')),
+    queue_row.item_name, queue_row.size,
     queue_row.group_code, result_row.qty, 'WAITING_SHELVING',
     'Confirmed Re-QC Grade A', nullif(trim(coalesce(p_confirmed_by, '')), ''), result_row.id
   ) returning id into shelving_id;

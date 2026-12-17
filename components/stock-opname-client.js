@@ -78,6 +78,8 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
   const [selectedLocationId, setSelectedLocationId] = useState(null)
   const [items, setItems] = useState([])
   const [drafts, setDrafts] = useState({})
+  const [pendingRemovedIds, setPendingRemovedIds] = useState([])
+  const manualIdRef = useRef(0)
   const [scope, setScope] = useState('FULL')
   const [sessionMode, setSessionMode] = useState('PRODUCT')
   const [createSkuSearch, setCreateSkuSearch] = useState('')
@@ -118,7 +120,7 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
   const [reportSessionId, setReportSessionId] = useState('')
   const [reportRows, setReportRows] = useState([])
   const [reportLoading, setReportLoading] = useState(false)
-  const dirty = items.some((row) => (drafts[row.id]?.delta ?? '') !== (row.counted_qty == null ? '' : String(Number(row.counted_qty) - Number(row.system_qty))) ||
+  const dirty = pendingRemovedIds.length > 0 || items.some((row) => row.is_pending || (drafts[row.id]?.delta ?? '') !== (row.counted_qty == null ? '' : String(Number(row.counted_qty) - Number(row.system_qty))) ||
     (drafts[row.id]?.reason ?? '') !== (row.reason || ''))
 
   const refresh = useCallback(async ({ silent = false } = {}) => {
@@ -191,7 +193,7 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
     const rows = []
     for (let offset = 0; ; offset += 500) {
       const { data, error: loadError } = await supabase.from('warehouse_stock_opname_lines')
-        .select('id,sku_id,item_name,size,system_qty,counted_qty,reason')
+        .select('id,sku_id,item_name,size,system_qty,counted_qty,reason,is_manual')
         .eq('session_id', selectedId).eq('rack_location_id', selectedLocationId)
         .eq('line_kind', 'ITEM').order('item_name').order('size').range(offset, offset + 499)
       if (loadError) { setError(errorMessage(loadError)); return }
@@ -199,6 +201,7 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
       if (!data || data.length < 500) break
     }
     setItems(rows)
+    setPendingRemovedIds([])
     setDrafts(Object.fromEntries(rows.map((row) => [row.id, {
       delta: row.counted_qty == null ? '' : String(Number(row.counted_qty) - Number(row.system_qty)), reason: row.reason || '',
     }])))
@@ -336,6 +339,7 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
     setLocations([])
     setItems([])
     setDrafts({})
+    setPendingRemovedIds([])
     setShowSession(true)
     setError('')
   }
@@ -349,8 +353,10 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
   }
 
   function selectLocation(id) {
+    if (id === selectedLocationId) return
     if (dirty && !window.confirm('Discard unsaved counts at this location?')) return
     setSelectedLocationId(id)
+    setItems([]); setDrafts({}); setPendingRemovedIds([])
     setShowAdd(false)
     setShowAddProductOptions(false)
     setError('')
@@ -362,6 +368,7 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
       ? selectedLocationId : matching.find((row) => !row.completed_at)?.rack_location_id || matching[0]?.rack_location_id || null
     if (nextId !== selectedLocationId && dirty && !window.confirm('Discard unsaved counts at this location?')) return
     setCountProductSku(sku)
+    if (nextId !== selectedLocationId) { setItems([]); setDrafts({}); setPendingRemovedIds([]) }
     setSelectedLocationId(nextId)
     setShowAdd(false)
     setShowAddProductOptions(false)
@@ -369,7 +376,6 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
   }
 
   function toggleAddItem() {
-    if (dirty && !window.confirm('Discard unsaved counts before adding an item?')) return
     setNewSku('')
     setNewSize('')
     setSelectedProduct(null)
@@ -423,29 +429,49 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
       counts.push({ id: row.id, counted_qty: physical, reason: draft.reason.trim() })
     }
     await runAction(async () => {
-      const { error: actionError } = await supabase.rpc('stock_opname_save_location', {
+      const pendingItems = items.filter((row) => row.is_pending).map((row) => ({
+        client_id: row.id, sku: row.sku_id, size: row.size,
+      }))
+      const { error: actionError } = await supabase.rpc('stock_opname_save_location_with_manual', {
         p_session_id: selectedId, p_rack_location_id: selectedLocationId,
-        p_counts: counts, p_complete: complete,
+        p_counts: counts, p_complete: complete, p_manual_items: pendingItems,
+        p_remove_line_ids: pendingRemovedIds,
       })
       if (actionError) throw actionError
       await loadItems()
-    }, complete ? 'Location marked complete.' : 'Counts saved.')
+    }, complete ? 'Location marked complete.' : 'Draft saved.')
   }
 
-  async function addItem() {
-    const productSku = selectedProduct?.sku_induk
-    if (!productSku || !newSize) { setError('Choose a product and size.'); return }
-    await runAction(async () => {
-      const { error: actionError } = await supabase.rpc('stock_opname_add_item', {
-        p_session_id: selectedId, p_rack_location_id: selectedLocationId,
-        p_sku: productSku, p_size: newSize,
-      })
-      if (actionError) throw actionError
-      setShowAdd(false); setNewSku(''); setNewSize(''); setSelectedProduct(null)
-      setShowAddProductOptions(false)
-      setProductIndexVersion((value) => value + 1)
-      await loadItems()
-    }, 'Item added. Enter its physical qty before completing the location.')
+  function addItem() {
+    const sku = selectedProduct?.sku_induk
+    if (!sku || !newSize) { setError('Choose a product and size.'); return }
+    if (items.some((row) => String(row.sku_id).toUpperCase() === sku.toUpperCase() && String(row.size).toUpperCase() === newSize)) {
+      setError('This SKU and size are already listed at this location.')
+      return
+    }
+    const id = `manual-${++manualIdRef.current}`
+    const row = { id, sku_id: sku, item_name: selectedProduct.nama_produk, size: newSize,
+      system_qty: 0, counted_qty: null, reason: null, is_manual: true, is_pending: true }
+    setItems((current) => [...current, row].sort((left, right) =>
+      String(left.item_name).localeCompare(String(right.item_name)) || String(left.size).localeCompare(String(right.size))))
+    setDrafts((current) => ({ ...current, [id]: { delta: '', reason: '' } }))
+    setShowAdd(false); setNewSku(''); setNewSize(''); setSelectedProduct(null)
+    setShowAddProductOptions(false)
+    setError('')
+    setNotice('Item added locally. Save draft or complete to keep it.')
+  }
+
+  function removeItem(row) {
+    if (!editable || !row.is_manual || busy) return
+    if (!window.confirm('Remove this manually added item and its SO count? Save draft or complete to keep the change.')) return
+    if (!row.is_pending) setPendingRemovedIds((current) => [...current, row.id])
+    setItems((current) => current.filter((item) => item.id !== row.id))
+    setDrafts((current) => {
+      const next = { ...current }
+      delete next[row.id]
+      return next
+    })
+    setNotice('Item removed locally. Save draft or complete to keep the change.')
   }
 
   async function postSession() {
@@ -565,12 +591,15 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
               {countProductOptions.map((product) => <option key={product.sku} value={product.sku}>{product.sku}{product.name ? ` | ${product.name}` : ''}</option>)}
             </select>
           </label> : null}
+          <div className={styles.mobileLocationRow}>
           <label className={styles.mobileLocation}>Counting location
             <select className={styles.input} value={selectedLocationId || ''} disabled={busy} onChange={(event) => selectLocation(Number(event.target.value))}>
               <option value="" disabled>Select location</option>
               {scopedLocations.map((row) => <option key={row.id} value={row.rack_location_id}>{locationInfo.get(row.rack_location_id)?.location_name || `Location ${row.rack_location_id}`}{row.completed_at ? ' - Counted' : ''}</option>)}
             </select>
           </label>
+            {editable && selectedLocation ? <button type="button" className={styles.ghostButton} title="Add item found physically" aria-expanded={showAdd} onClick={toggleAddItem}>Add Item</button> : null}
+          </div>
           <div className={styles.locationPane}>
             <div className={styles.paneHeading}><h4>Locations</h4><span>{scopedLocations.length}</span></div>
             <input className={styles.input} type="search" placeholder="Search location" aria-label="Search location" value={locationSearch} onChange={(event) => setLocationSearch(event.target.value)} />
@@ -584,7 +613,7 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
           </div>
           <div className={styles.countPane}>
             {selectedLocation ? <>
-              <div className={`${styles.paneHeading} ${styles.countHeading}`}><div className={styles.countLocationIdentity}><h4>{locationInfo.get(selectedLocationId)?.location_name || `Location ${selectedLocationId}`}</h4><span>{selectedLocation.completed_at ? 'Location counted' : 'Count in progress'} · {items.length} items</span></div>
+              <div className={`${styles.paneHeading} ${styles.countHeading} ${styles.desktopCountHeading}`}><div className={styles.countLocationIdentity}><h4>{locationInfo.get(selectedLocationId)?.location_name || `Location ${selectedLocationId}`}</h4><span>{selectedLocation.completed_at ? 'Location counted' : 'Count in progress'} · {items.length} items</span></div>
                 {editable ? <button type="button" className={styles.ghostButton} title="Add item found physically" aria-expanded={showAdd} onClick={toggleAddItem}>Add Item</button> : null}
               </div>
               {showAdd && editable ? <div className={styles.addItem}>
@@ -601,14 +630,14 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
                   const draft = drafts[row.id] || { delta: '', reason: '' }
                   const variance = draft.delta === '' ? null : Number(draft.delta)
                   return <tr key={row.id}>
-                    <td className={styles.productCell}><strong>{row.sku_id || '-'}</strong><span>{row.item_name}</span></td><td data-label="Size">{row.size || '-'}</td><td data-label="WMS qty" className={styles.num}>{fmt(row.system_qty)}</td>
+                    <td className={styles.productCell}><strong>{row.sku_id || '-'}</strong><span>{row.item_name}</span>{editable && row.is_manual ? <button type="button" className={`${styles.removeItem} ${styles.ghostButton}`} disabled={busy} onClick={() => removeItem(row)}><Trash2 size={15} /> Remove item</button> : null}</td><td data-label="Size">{row.size || '-'}</td><td data-label="WMS qty" className={styles.num}>{fmt(row.system_qty)}</td>
                     <td data-label="Difference"><input className={`${styles.input} ${styles.qtyInput} ${styles.desktopCount}`} type="number" step="1" inputMode="decimal" placeholder="0" value={draft.delta} disabled={!editable || busy} aria-label={`Adjustment ${row.sku_id} ${row.size || '-'}`} onChange={(event) => setDrafts((current) => ({ ...current, [row.id]: { ...current[row.id], delta: event.target.value } }))} /><span className={`${styles.mobileCount} ${variance > 0 ? styles.positive : variance < 0 ? styles.negative : ''}`}>{variance == null ? '-' : `${variance > 0 ? '+' : ''}${fmt(variance)}`}</span></td>
                     <td data-label="Physical qty" className={`${styles.physicalCell} ${styles.num}`}><span className={styles.desktopCount}>{variance == null ? '-' : fmt(Number(row.system_qty) + variance)}</span><input className={`${styles.input} ${styles.mobileCount}`} type="number" inputMode="numeric" min="0" step="1" value={variance == null ? '' : Number(row.system_qty) + variance} placeholder="Qty" disabled={!editable || busy} aria-label={`Physical qty ${row.sku_id} ${row.size || '-'}`} onChange={(event) => { const value = event.target.value; setDrafts((current) => ({ ...current, [row.id]: { ...current[row.id], delta: value === '' ? '' : String(Number(value) - Number(row.system_qty)) } })) }} /></td>
                     <td data-label="Reason if different" className={styles.reasonCell}><input className={styles.input} value={draft.reason} disabled={!editable || busy} placeholder={variance ? 'Required' : 'Optional'} aria-label={`Reason ${row.sku_id} ${row.size || '-'}`} onChange={(event) => setDrafts((current) => ({ ...current, [row.id]: { ...current[row.id], reason: event.target.value } }))} /></td>
                   </tr>
                 })}</tbody>
               </table></div> : <p className={styles.empty}>No WMS items here. Verify that the location is physically empty, or add an item found during counting.</p>}
-              {editable ? <div className={styles.countActions}><span>{selectedVariance > 0 ? '+' : ''}{fmt(selectedVariance)} pcs in this location{dirty ? ' · Unsaved' : ''}</span><button type="button" className={styles.ghostButton} onClick={() => saveLocation(false)} disabled={busy || !dirty}>Save draft</button><button type="button" className={styles.primaryButton} onClick={() => saveLocation(true)} disabled={busy}><Check size={17} /> Complete location</button></div> : null}
+              {editable ? <div className={styles.countActions}><span>{selectedVariance > 0 ? '+' : ''}{fmt(selectedVariance)} pcs in this location{dirty ? ' · Unsaved' : ''}</span><button type="button" className={styles.ghostButton} onClick={() => saveLocation(false)} disabled={busy || !dirty}>Save draft</button><button type="button" className={styles.primaryButton} onClick={() => saveLocation(true)} disabled={busy}>Complete</button></div> : null}
             </> : <p className={styles.empty}>Select a location to review its count.</p>}
           </div>
         </div>

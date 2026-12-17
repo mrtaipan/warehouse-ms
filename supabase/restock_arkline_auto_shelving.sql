@@ -213,12 +213,11 @@ begin
     else
       insert into public.warehouse_shelving_queue (
         restock_request_id, source_storage_id, source_location_label,
-        source_pl_packing_item_id, sku_id, source_variant_code,
+        source_pl_packing_item_id, sku_id,
         item_name, size, group_code, qty, notes, created_by
       ) values (
         p_request_id, p_source_storage_id, v_source_label,
         v_source.source_pl_packing_item_id, coalesce(v_source_sku, v_request.search_term),
-        coalesce(v_source.source_variant_code, v_source_sku),
         coalesce(v_source.item_name, v_request.item_name),
         coalesce(v_source.size, v_request.size), 'ARKLINE', v_excess,
         'Excess from restock request ' || p_request_id::text, v_actor

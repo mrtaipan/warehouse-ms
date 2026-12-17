@@ -1,0 +1,49 @@
+import { NextResponse } from 'next/server'
+import { timingSafeEqual } from 'node:crypto'
+import { shopeeAdmin } from '@/lib/shopee/admin'
+import { shopeeConfig, signedUrl, shopeeRequest, encryptToken } from '@/lib/shopee/client'
+import { createAdminClient } from '@/utils/supabase/admin'
+
+export const runtime = 'nodejs'
+
+export async function GET(request) {
+  const page = new URL('/dashboard/integrations/shopee', request.url)
+  const finish = status => {
+    page.searchParams.set('status', status)
+    const response = NextResponse.redirect(page)
+    response.cookies.set('shopee_oauth_state', '', { path: '/api/shopee', maxAge: 0, secure: true, httpOnly: true })
+    response.headers.set('Cache-Control', 'no-store')
+    return response
+  }
+  const user = await shopeeAdmin()
+  if (!user) return finish('unauthorized')
+  const params = new URL(request.url).searchParams
+  const state = params.get('state') || ''
+  const cookie = request.cookies.get('shopee_oauth_state')?.value || ''
+  const code = params.get('code')
+  const shopId = params.get('shop_id') || ''
+  if (!/^[a-f0-9]{64}$/.test(state) || !/^[a-f0-9]{64}$/.test(cookie) ||
+    !timingSafeEqual(Buffer.from(state), Buffer.from(cookie)) || !code || !/^\d+$/.test(shopId) ||
+    !Number.isSafeInteger(Number(shopId))) return finish('invalid_callback')
+  try {
+    const config = shopeeConfig()
+    const tokens = await shopeeRequest(signedUrl(config, '/api/v2/auth/token/get'), {
+      partner_id: Number(config.partnerId), shop_id: Number(shopId), code })
+    if (!tokens.access_token || !tokens.refresh_token || !Number.isFinite(tokens.expire_in)) {
+      return finish('connection_failed')
+    }
+    const shop = await shopeeRequest(signedUrl(config, '/api/v2/shop/get_shop_info', {
+      accessToken: tokens.access_token, shopId }))
+    const { error } = await createAdminClient().from('shopee_connections').upsert({
+      shop_id: shopId, shop_name: shop.shop_name || null,
+      access_token_encrypted: encryptToken(tokens.access_token, config.encryptionKey),
+      refresh_token_encrypted: encryptToken(tokens.refresh_token, config.encryptionKey),
+      expires_at: new Date(Date.now() + tokens.expire_in * 1000).toISOString(),
+      connected_by: user.id, updated_at: new Date().toISOString()
+    }, { onConflict: 'shop_id' })
+    if (error) return finish('storage_failed')
+    return finish('connected')
+  } catch {
+    return finish('connection_failed')
+  }
+}

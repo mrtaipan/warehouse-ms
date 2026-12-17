@@ -130,10 +130,10 @@ begin
     );
   elsif p_destination = 'SHELVING_QUEUE' then
     insert into public.warehouse_shelving_queue(
-      sku_id, source_variant_code, item_name, size, group_code, qty,
+      sku_id, item_name, size, group_code, qty,
       status, notes, created_by
     ) values (
-      v_request.sku_id, v_request.sku_id, v_request.item_name, v_request.size,
+      v_request.sku_id, v_request.item_name, v_request.size,
       v_loan.group_code, p_qty, 'WAITING_SHELVING',
       'Returned from loan ' || v_loan.id::text, v_email
     );

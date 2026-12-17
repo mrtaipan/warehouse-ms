@@ -7,7 +7,13 @@
 .sourceGrid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .sourceGrid label:first-child, .sourceGrid label:last-child { max-width: 260px; }
 .sourceGrid label, .detailGrid label { display: flex; flex-direction: column; gap: 8px; min-width: 0; font-size: 14px; font-weight: 600; }
-.sourceGrid select, .detailGrid input, .detailGrid textarea { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #111827; font: inherit; font-weight: 400; }
+.productPicker { position: relative; display: grid; gap: 8px; min-width: 0; font-size: 14px; font-weight: 600; }
+.productPicker input { width: 100%; padding: 0 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #111827; font: inherit; font-weight: 400; }
+.productPicker input:disabled { background: #f8fafc; color: #64748b; }
+.productOptions { position: absolute; z-index: 2; top: 100%; left: 0; right: 0; max-height: 220px; overflow-y: auto; margin-top: 4px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; box-shadow: 0 8px 20px rgb(15 23 42 / 12%); }
+.productOption, .productOptionActive { padding: 9px 12px; font-weight: 400; cursor: pointer; }
+.productOptionActive { background: #e8eef7; }
+.sourceGrid select, .detailGrid select, .detailGrid input, .detailGrid textarea { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #111827; font: inherit; font-weight: 400; }
 .dialog input:not([type='checkbox']):not([type='radio']), .dialog select { box-sizing: border-box; height: 35px; min-height: 35px; padding-top: 0; padding-bottom: 0; }
 .sourceGrid select:disabled, .detailGrid input:disabled { background: #f8fafc; color: #64748b; }
 .detailGrid textarea { resize: vertical; }
@@ -20,7 +26,7 @@
 .reasonField { grid-column: 1 / -1; }
 .qtyControl { display: flex; gap: 8px; }
 .qtyControl input { min-width: 0; }
-.qtyControl button { flex: 0 0 60px; min-height: 44px; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; color: #111827; font: inherit; font-weight: 600; cursor: pointer; }
+.qtyControl button { flex: 0 0 44px; box-sizing: border-box; height: 35px; min-height: 35px; padding: 0 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; color: #111827; font: inherit; font-weight: 600; cursor: pointer; }
 .history { margin-top: 20px; padding-top: 16px; border-top: 1px solid #e2e8f0; font-size: 13px; }
 .history summary { color: #475569; font-weight: 600; cursor: pointer; }
 .history p { margin: 8px 0 0; color: #475569; }
@@ -49,6 +55,37 @@
 .emptyHistory { padding: 24px 0; color: #64748b; }
 .historyDialog footer { display: flex; justify-content: flex-end; margin-top: 16px; padding-top: 16px; border-top: 1px solid #e2e8f0; }
 .historyDialog footer button { min-height: 40px; padding: 0 16px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #111827; font: inherit; font-weight: 600; cursor: pointer; }
+.storageTabs { display: flex; gap: 18px; margin: 12px 0 16px; border-bottom: 1px solid #dbe2ea; }
+.storageTabs button { padding: 8px 2px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #64748b; font: inherit; font-weight: 600; cursor: pointer; }
+.storageTabs button[aria-selected="true"] { border-bottom-color: #111827; color: #111827; }
+.historyGroups { display: grid; gap: 8px; }
+.historyGroup, .historySize { border: 1px solid #dbe2ea; border-radius: 6px; }
+.historyGroup > summary, .historySize > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; cursor: pointer; list-style: none; }
+.historyGroup > summary::-webkit-details-marker, .historySize > summary::-webkit-details-marker { display: none; }
+.historyGroup > summary::before, .historySize > summary::before { content: '+'; color: #475569; font-weight: 700; }
+.historyGroup[open] > summary::before, .historySize[open] > summary::before { content: '-'; }
+.historyGroup > summary > :first-child, .historySize > summary > :first-child { flex: 1; }
+.historySizes { display: grid; gap: 6px; padding: 0 12px 12px; }
+.historySize > summary { padding: 8px 12px; background: #f8fafc; }
+.historyMeta { display: block; color: #64748b; font-size: 12px; font-weight: 500; }
+.historyTableWrap { overflow-x: auto; }
+.historyTable th { position: static; white-space: nowrap; }
+.historyTable .centerCell { text-align: center; }
+.releaseHistoryTitle { margin: 12px 0 16px; color: #111827; font-size: 22px; font-weight: 700; }
+.releaseHistoryFilters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-bottom: 18px; }
+.releaseHistoryFilters label { display: grid; gap: 6px; min-width: 120px; font-size: 14px; font-weight: 600; }
+.releaseHistoryFilters label:first-child { flex: 1 1 240px; }
+.releaseHistoryFilters input, .releaseHistoryFilters select, .releaseHistoryFilters button { box-sizing: border-box; min-height: 38px; padding: 0 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #111827; font: inherit; }
+.releaseHistoryFilters button { display: inline-flex; align-items: center; justify-content: center; width: 38px; cursor: pointer; }
+.releaseHistoryTable { width: 100%; border-collapse: collapse; font-size: 14px; }
+.releaseHistoryTable th, .releaseHistoryTable td { padding: 10px 12px; border-bottom: 1px solid #dbe2ea; text-align: left; vertical-align: middle; }
+.releaseHistoryTable th { background: #f1f5f9; color: #475569; white-space: nowrap; }
+.releaseHistoryTable .centerCell { text-align: center; }
+.historyProductRow { background: #f8fafc; }
+.historySizeRow { background: #fff; }
+.historyExpand { display: inline-flex; align-items: center; gap: 6px; padding: 2px 0; border: 0; background: transparent; color: #111827; font: inherit; text-align: left; cursor: pointer; }
+.historyExpand svg { flex: none; color: #475569; }
+.historyExpand:focus-visible, .releaseHistoryFilters :is(input, select, button):focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 .sourceHeading { display: grid; justify-items: start; gap: 4px; margin: 12px 0 8px; }
 .headingTitleRow { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .viewToggle { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid #dbe2ea; border-radius: 8px; background: #f1f5f9; }
