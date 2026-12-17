@@ -437,8 +437,8 @@ begin
     coalesce(sum(greatest(l.counted_qty-l.system_qty,0)) filter(where l.line_kind='ITEM'),0),
     coalesce(sum(greatest(l.system_qty-l.counted_qty,0)) filter(where l.line_kind='ITEM'),0),
     count(l.id) filter(where l.line_kind='ITEM' and l.counted_qty<>l.system_qty)
-  from (select * from public.warehouse_stock_opname_sessions
-        order by (status in ('IN_PROGRESS','REVIEW')) desc, created_at desc,id desc
+  from (select * from public.warehouse_stock_opname_sessions session
+        order by (session.status in ('IN_PROGRESS','REVIEW')) desc, session.created_at desc,session.id desc
         limit least(greatest(coalesce(p_limit,50),1),200)) s
   left join public.warehouse_stock_opname_lines l on l.session_id=s.id
   group by s.id,s.scope,s.status,s.notes,s.created_at,s.posted_at,s.created_by

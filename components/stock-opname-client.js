@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, Download, Plus, Printer, RotateCcw, X } from 'lucide-react'
+import { Check, Download, Plus, Printer, RotateCcw, Trash2, X } from 'lucide-react'
 import { createClient } from '@/utils/supabase/browser'
 import styles from './stock-opname-client.module.css'
 
@@ -71,6 +71,7 @@ function printRows(rows, popup) {
 
 export default function StockOpnameClient({ canCount, canPost, currentUserId, onStockChanged }) {
   const [sessions, setSessions] = useState([])
+  const [sessionMeta, setSessionMeta] = useState({})
   const [cycle, setCycle] = useState([])
   const [selectedId, setSelectedId] = useState(null)
   const [locations, setLocations] = useState([])
@@ -78,15 +79,31 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
   const [items, setItems] = useState([])
   const [drafts, setDrafts] = useState({})
   const [scope, setScope] = useState('FULL')
+  const [sessionMode, setSessionMode] = useState('PRODUCT')
+  const [createSkuSearch, setCreateSkuSearch] = useState('')
+  const [createSelectedProducts, setCreateSelectedProducts] = useState([])
+  const [createProducts, setCreateProducts] = useState([])
+  const [showCreateProductOptions, setShowCreateProductOptions] = useState(false)
+  const [createProductsLoading, setCreateProductsLoading] = useState(false)
+  const [createLocationSearch, setCreateLocationSearch] = useState('')
+  const [createLocationIds, setCreateLocationIds] = useState([])
   const [sessionNote, setSessionNote] = useState('')
   const [locationSearch, setLocationSearch] = useState('')
   const [newSku, setNewSku] = useState('')
   const [newSize, setNewSize] = useState('')
   const [products, setProducts] = useState([])
   const [selectedProduct, setSelectedProduct] = useState(null)
+  const [showAddProductOptions, setShowAddProductOptions] = useState(false)
+  const [countProductSku, setCountProductSku] = useState('')
+  const [sessionProducts, setSessionProducts] = useState([])
+  const [sessionProductsLoading, setSessionProductsLoading] = useState(false)
+  const [productIndexVersion, setProductIndexVersion] = useState(0)
+  const [showSession, setShowSession] = useState(false)
+  const [sessionHasChanges, setSessionHasChanges] = useState(true)
   const [showCreate, setShowCreate] = useState(false)
   const [showAdd, setShowAdd] = useState(false)
   const [showReview, setShowReview] = useState(false)
+  const [showReports, setShowReports] = useState(false)
   const [reviewRows, setReviewRows] = useState([])
   const [reviewLoading, setReviewLoading] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -99,40 +116,57 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
   const [reportSessionId, setReportSessionId] = useState('')
   const [reportRows, setReportRows] = useState([])
   const [reportLoading, setReportLoading] = useState(false)
+  const dirty = items.some((row) => (drafts[row.id]?.delta ?? '') !== (row.counted_qty == null ? '' : String(Number(row.counted_qty) - Number(row.system_qty))) ||
+    (drafts[row.id]?.reason ?? '') !== (row.reason || ''))
 
-  const refresh = useCallback(async () => {
-    setLoading(true)
+  const refresh = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true)
     const [summaryResult, cycleResult] = await Promise.all([
       supabase.rpc('stock_opname_summaries', { p_limit: 200 }),
       supabase.rpc('stock_opname_location_cycle'),
     ])
-    setLoading(false)
     if (summaryResult.error || cycleResult.error) {
+      setLoading(false)
       setError(errorMessage(summaryResult.error || cycleResult.error))
       return
     }
+    const ids = (summaryResult.data || []).map((row) => row.id)
+    const metaResult = ids.length
+      ? await supabase.from('warehouse_stock_opname_sessions').select('id,selection_mode,selected_sku,selected_skus').in('id', ids)
+      : { data: [], error: null }
+    setLoading(false)
+    if (metaResult.error) { setError(errorMessage(metaResult.error)); return }
     setSessions(summaryResult.data || [])
+    setSessionMeta(Object.fromEntries((metaResult.data || []).map((row) => [row.id, row])))
     setCycle(cycleResult.data || [])
     setSelectedId((current) => current && summaryResult.data?.some((row) => row.id === current)
-      ? current : summaryResult.data?.[0]?.id || null)
+      ? current : null)
     setError('')
   }, [])
 
   useEffect(() => { refresh() }, [refresh])
 
   useEffect(() => {
-    if (!showCreate && !showReview) return undefined
+    if (!showSession && !showCreate && !showReview && !showReports) return undefined
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     const onKeyDown = (event) => {
-      if (event.key === 'Escape') { setShowCreate(false); setShowReview(false) }
+      if (event.key !== 'Escape' || busy) return
+      if (showReview) setShowReview(false)
+      else if (showCreate) setShowCreate(false)
+      else if (showReports) setShowReports(false)
+      else if (!dirty || window.confirm('Discard unsaved counts?')) {
+        setShowSession(false)
+        setShowAdd(false)
+        setSelectedId(null)
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => {
       document.body.style.overflow = previousOverflow
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [showCreate, showReview])
+  }, [showSession, showCreate, showReview, showReports, dirty, busy])
 
   useEffect(() => {
     if (!selectedId) { setLocations([]); setSelectedLocationId(null); return }
@@ -170,44 +204,158 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
 
   useEffect(() => { loadItems() }, [loadItems])
 
+  const countSelectionMode = sessionMeta[selectedId]?.selection_mode
   useEffect(() => {
-    if (!showAdd || newSku.trim().length < 2) { setProducts([]); return }
+    if (!selectedId || countSelectionMode !== 'PRODUCT') return undefined
+    let cancelled = false
+    setSessionProductsLoading(true)
+    const load = async () => {
+      const rows = []
+      for (let offset = 0; ; offset += 500) {
+        const { data, error: loadError } = await supabase.from('warehouse_stock_opname_lines')
+          .select('id,rack_location_id,sku_id,item_name')
+          .eq('session_id', selectedId).eq('line_kind', 'ITEM')
+          .order('id').range(offset, offset + 499)
+        if (cancelled) return
+        if (loadError) { setError(errorMessage(loadError)); setSessionProductsLoading(false); return }
+        rows.push(...(data || []))
+        if (!data || data.length < 500) break
+      }
+      setSessionProducts(rows)
+      setSessionProductsLoading(false)
+    }
+    load()
+    return () => { cancelled = true }
+  }, [selectedId, countSelectionMode, productIndexVersion])
+
+  useEffect(() => {
+    if (!showSession || !selectedId) return undefined
+    let disposed = false
+    setSessionHasChanges(true)
+    supabase.from('warehouse_stock_opname_lines').select('id')
+      .eq('session_id', selectedId)
+      .or('counted_qty.not.is.null,counted_at.not.is.null,completed_at.not.is.null,is_manual.eq.true')
+      .limit(1).then(({ data, error: loadError }) => {
+        if (disposed) return
+        if (loadError) setError(errorMessage(loadError))
+        else setSessionHasChanges(Boolean(data?.length))
+      })
+    return () => { disposed = true }
+  }, [showSession, selectedId, notice])
+
+  useEffect(() => {
+    const meta = sessionMeta[selectedId]
+    const allowedSkus = meta?.selection_mode === 'PRODUCT' ? (meta.selected_skus || [meta.selected_sku]).filter(Boolean) : null
+    if (!showAdd || !showAddProductOptions) { setProducts([]); return }
     let cancelled = false
     const timeout = setTimeout(async () => {
-      const { data } = await supabase.from('arkline_dir_products')
-        .select('sku_induk,nama_produk').eq('is_active', true)
-        .ilike('sku_induk', `%${newSku.trim().replaceAll('%', '')}%`).limit(10)
+      let query = supabase.from('arkline_dir_products').select('sku_induk,nama_produk').eq('is_active', true)
+      if (allowedSkus) query = query.in('sku_induk', allowedSkus)
+      if (newSku.trim()) query = query.ilike('sku_induk', `%${newSku.trim().replaceAll('%', '')}%`)
+      const { data } = await query.order('sku_induk').limit(20)
       if (!cancelled) setProducts(data || [])
-    }, 250)
+    }, newSku.trim() ? 250 : 0)
     return () => { cancelled = true; clearTimeout(timeout) }
-  }, [showAdd, newSku])
+  }, [showAdd, showAddProductOptions, newSku, sessionMeta, selectedId])
+
+  useEffect(() => {
+    if (!showCreate || sessionMode !== 'PRODUCT' || !showCreateProductOptions) {
+      setCreateProducts([])
+      setCreateProductsLoading(false)
+      return
+    }
+    let cancelled = false
+    setCreateProductsLoading(true)
+    const timeout = setTimeout(async () => {
+      const term = createSkuSearch.trim().replaceAll('%', '').replaceAll('_', '')
+      const base = () => supabase.from('arkline_dir_products').select('sku_induk,nama_produk').eq('is_active', true)
+      const results = term
+        ? await Promise.all([
+          base().ilike('sku_induk', `%${term}%`).order('sku_induk').limit(20),
+          base().ilike('nama_produk', `%${term}%`).order('nama_produk').limit(20),
+        ])
+        : [await base().order('sku_induk').limit(20)]
+      if (!cancelled) {
+        const unique = new Map(results.flatMap((result) => result.data || []).map((row) => [row.sku_induk, row]))
+        setCreateProducts([...unique.values()].filter((row) => !createSelectedProducts.some((chosen) => chosen.sku_induk === row.sku_induk)).slice(0, 20))
+        setCreateProductsLoading(false)
+        const loadError = results.find((result) => result.error)?.error
+        if (loadError) setError(errorMessage(loadError))
+      }
+    }, createSkuSearch.trim() ? 250 : 0)
+    return () => { cancelled = true; clearTimeout(timeout) }
+  }, [showCreate, sessionMode, showCreateProductOptions, createSkuSearch, createSelectedProducts])
 
   const selectedSession = sessions.find((row) => row.id === selectedId)
+  const selectedSessionMeta = sessionMeta[selectedId]
   const selectedLocation = locations.find((row) => row.rack_location_id === selectedLocationId)
   const locationInfo = useMemo(() => new Map(cycle.map((row) => [row.rack_location_id, row])), [cycle])
-  const filteredLocations = locations.filter((row) => {
+  const countProductOptions = useMemo(() => {
+    const names = new Map(sessionProducts.map((row) => [row.sku_id, row.item_name]))
+    const skus = selectedSessionMeta?.selection_mode === 'PRODUCT'
+      ? (selectedSessionMeta.selected_skus || [selectedSessionMeta.selected_sku]).filter(Boolean) : []
+    return [...new Set([...skus, ...names.keys()].filter(Boolean))].sort().map((sku) => ({ sku, name: names.get(sku) }))
+  }, [sessionProducts, selectedSessionMeta])
+  const scopedLocations = countSelectionMode === 'PRODUCT' && countProductSku
+    ? locations.filter((row) => sessionProducts.some((item) => item.sku_id === countProductSku && item.rack_location_id === row.rack_location_id)) : locations
+  const filteredLocations = scopedLocations.filter((row) => {
     const info = locationInfo.get(row.rack_location_id)
     return !locationSearch || `${info?.location_name || ''} ${info?.location_type || ''}`.toLowerCase().includes(locationSearch.toLowerCase())
   }).sort((a, b) => Number(Boolean(a.completed_at)) - Number(Boolean(b.completed_at)) ||
     (locationInfo.get(a.rack_location_id)?.location_name || '').localeCompare(locationInfo.get(b.rack_location_id)?.location_name || '', undefined, { numeric: true }))
   const editable = canCount && ['IN_PROGRESS', 'REVIEW'].includes(selectedSession?.status)
-  const dirty = items.some((row) => (drafts[row.id]?.delta ?? '') !== (row.counted_qty == null ? '' : String(Number(row.counted_qty) - Number(row.system_qty))) ||
-    (drafts[row.id]?.reason ?? '') !== (row.reason || ''))
   const selectedVariance = items.reduce((sum, row) => {
     const value = drafts[row.id]?.delta
     return sum + (value === '' || value == null ? 0 : Number(value))
   }, 0)
 
+  function openSession(id) {
+    setCountProductSku('')
+    setSessionProducts([])
+    setShowAdd(false)
+    setShowAddProductOptions(false)
+    setSelectedId(id)
+    setSelectedLocationId(null)
+    setLocations([])
+    setItems([])
+    setDrafts({})
+    setShowSession(true)
+    setError('')
+  }
+
+  function closeSession() {
+    if (dirty && !window.confirm('Discard unsaved counts?')) return
+    setShowSession(false)
+    setShowAdd(false)
+    setSelectedId(null)
+    setError('')
+  }
+
   function selectLocation(id) {
     if (dirty && !window.confirm('Discard unsaved counts at this location?')) return
     setSelectedLocationId(id)
     setShowAdd(false)
+    setShowAddProductOptions(false)
+    setError('')
+  }
+
+  function selectCountProduct(sku) {
+    const matching = sku ? locations.filter((row) => sessionProducts.some((item) => item.sku_id === sku && item.rack_location_id === row.rack_location_id)) : locations
+    const nextId = matching.some((row) => row.rack_location_id === selectedLocationId)
+      ? selectedLocationId : matching.find((row) => !row.completed_at)?.rack_location_id || matching[0]?.rack_location_id || null
+    if (nextId !== selectedLocationId && dirty && !window.confirm('Discard unsaved counts at this location?')) return
+    setCountProductSku(sku)
+    setSelectedLocationId(nextId)
+    setShowAdd(false)
+    setShowAddProductOptions(false)
     setError('')
   }
 
   function toggleAddItem() {
     if (dirty && !window.confirm('Discard unsaved counts before adding an item?')) return
+    if (!showAdd && selectedSessionMeta?.selection_mode === 'PRODUCT') setNewSku((selectedSessionMeta.selected_skus || [selectedSessionMeta.selected_sku]).length === 1 ? (selectedSessionMeta.selected_skus?.[0] || selectedSessionMeta.selected_sku || '') : '')
     setShowAdd((value) => !value)
+    setShowAddProductOptions(false)
   }
 
   async function runAction(action, success) {
@@ -215,18 +363,27 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
     try {
       await action()
       setNotice(success)
-      await refresh()
+      await refresh({ silent: true })
     } catch (actionError) { setError(errorMessage(actionError)) }
     finally { setBusy(false) }
   }
 
   async function createSession() {
+    if (sessionMode === 'PRODUCT' && !createSelectedProducts.length) { setError('Choose at least one Arkline product.'); return }
+    if (sessionMode === 'LOCATION' && !createLocationIds.length) { setError('Choose at least one location.'); return }
     await runAction(async () => {
-      const { data, error: actionError } = await supabase.rpc('stock_opname_create_session', { p_scope: scope, p_notes: sessionNote })
+      const { data, error: actionError } = await supabase.rpc('stock_opname_create_targeted_session_multi', {
+        p_mode: sessionMode, p_scope: scope, p_skus: sessionMode === 'PRODUCT' ? createSelectedProducts.map((product) => product.sku_induk) : [],
+        p_location_ids: sessionMode === 'LOCATION' ? createLocationIds : null, p_notes: sessionNote,
+      })
       if (actionError) throw actionError
-      setSelectedId(data)
+      openSession(data)
       setShowCreate(false)
       setSessionNote('')
+      setCreateSkuSearch('')
+      setCreateSelectedProducts([])
+      setShowCreateProductOptions(false)
+      setCreateLocationIds([])
     }, 'Stock opname session created.')
   }
 
@@ -235,7 +392,7 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
     for (const row of items) {
       const draft = drafts[row.id] || { delta: '', reason: '' }
       if (draft.delta === '') {
-        if (complete) { setError(`Enter a + or - adjustment for ${row.sku_id || row.item_name}. Use 0 if it matches.`); return }
+        if (complete) { setError(`Enter a count for ${row.sku_id || row.item_name} before completing this location.`); return }
         continue
       }
       const delta = Number(draft.delta)
@@ -257,14 +414,19 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
   }
 
   async function addItem() {
-    if (!selectedProduct || !newSize) { setError('Choose a product and size.'); return }
+    const productSku = selectedSessionMeta?.selection_mode === 'PRODUCT' && (selectedSessionMeta.selected_skus || [selectedSessionMeta.selected_sku]).length === 1
+      ? (selectedSessionMeta.selected_skus?.[0] || selectedSessionMeta.selected_sku)
+      : selectedProduct?.sku_induk
+    if (!productSku || !newSize) { setError('Choose a product and size.'); return }
     await runAction(async () => {
       const { error: actionError } = await supabase.rpc('stock_opname_add_item', {
         p_session_id: selectedId, p_rack_location_id: selectedLocationId,
-        p_sku: selectedProduct.sku_induk, p_size: newSize,
+        p_sku: productSku, p_size: newSize,
       })
       if (actionError) throw actionError
       setShowAdd(false); setNewSku(''); setNewSize(''); setSelectedProduct(null)
+      setShowAddProductOptions(false)
+      setProductIndexVersion((value) => value + 1)
       await loadItems()
     }, 'Item added. Enter its physical qty before completing the location.')
   }
@@ -295,11 +457,13 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
   }
 
   async function cancelSession() {
-    if (!window.confirm(`Cancel ${sessionCode(selectedId)}? No stock will be changed.`)) return
+    if (sessionHasChanges || !window.confirm(`Delete ${sessionCode(selectedId)}? This empty session will be removed.`)) return
     await runAction(async () => {
       const { error: actionError } = await supabase.rpc('stock_opname_cancel_session', { p_session_id: selectedId })
       if (actionError) throw actionError
-    }, 'Session cancelled.')
+      setShowSession(false)
+      setSelectedId(null)
+    }, 'Empty stock opname session deleted.')
   }
 
   const reportParams = { p_from: reportFrom || null, p_to: reportTo || null,
@@ -337,39 +501,37 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
 
   return <section className={styles.root} aria-label="Stock Opname">
     <div className={styles.titleRow}>
-      <div><h2>Stock Opname</h2><span className={styles.groupLabel}>ARKLINE</span></div>
+      <div><span className={styles.groupLabel}>ARKLINE</span><h2>Stock Opname</h2></div>
       <div className={styles.titleActions}>
-        <button type="button" className={styles.iconButton} onClick={refresh} disabled={loading || busy} title="Refresh" aria-label="Refresh"><RotateCcw size={17} /></button>
+        <button type="button" className={styles.iconButton} onClick={() => refresh()} disabled={loading || busy} title="Refresh" aria-label="Refresh"><RotateCcw size={17} /></button>
+        <button type="button" className={styles.ghostButton} onClick={() => setShowReports(true)}><Printer size={17} /> Posted reports</button>
         {canCount ? <button type="button" className={styles.primaryButton} onClick={() => setShowCreate(true)} disabled={busy}><Plus size={17} /> New session</button> : null}
       </div>
     </div>
-    {error && !showCreate && !showReview ? <p role="alert" className={styles.error}>{error}</p> : null}
+    {error && (!showSession || !selectedSession) && !showCreate && !showReview && !showReports ? <p role="alert" className={styles.error}>{error}</p> : null}
     {notice ? <p role="status" className={styles.notice}>{notice}</p> : null}
     {loading ? <p className={styles.empty}>Loading stock opname...</p> : <>
-      <div className={styles.metricStrip}>
-        <div><span>Active sessions</span><strong>{sessions.filter((row) => ['IN_PROGRESS','REVIEW'].includes(row.status)).length}</strong></div>
-        <div><span>Last posted</span><strong>{dateTime(sessions.find((row) => row.status === 'POSTED')?.posted_at)}</strong></div>
-        <div><span>Locations never counted</span><strong>{fmt(cycle.filter((row) => !row.last_posted_at).length)}</strong></div>
-      </div>
-      <div className={styles.sectionHeading}><h3>Sessions</h3><span>{sessions.length} recent</span></div>
+      <div className={styles.sessionToolbar}><span className={styles.activeBadge}>Active sessions <strong>{sessions.filter((row) => ['IN_PROGRESS', 'REVIEW'].includes(row.status)).length}</strong></span></div>
       {sessions.length ? <div className={styles.tableScroll}><table className={styles.table}>
         <thead><tr><th>Session</th><th>Scope</th><th>Started</th><th>Locations</th><th>Items</th><th>Difference</th><th>Status</th></tr></thead>
-        <tbody>{sessions.map((row) => <tr key={row.id} className={selectedId === row.id ? styles.selectedRow : ''}>
-          <td><button type="button" className={styles.sessionLink} onClick={() => { if (!dirty || window.confirm('Discard unsaved counts?')) setSelectedId(row.id) }}>{sessionCode(row.id)}</button></td><td>{row.scope}</td><td>{dateTime(row.created_at)}</td>
+        <tbody>{sessions.map((row) => <tr key={row.id} className={showSession && selectedId === row.id ? styles.selectedRow : ''}>
+          <td><button type="button" className={styles.sessionLink} onClick={() => openSession(row.id)} aria-haspopup="dialog">{sessionCode(row.id)}</button></td><td>{row.scope}</td><td>{dateTime(row.created_at)}</td>
           <td>{row.completed_locations}/{row.location_count}</td><td>{row.counted_items}/{row.item_count}</td>
           <td className={styles.num}>+{fmt(row.added_qty)} / -{fmt(row.removed_qty)}</td>
           <td><span className={`${styles.status} ${styles[`status${row.status}`]}`}>{row.status.replaceAll('_', ' ')}</span></td>
         </tr>)}</tbody>
       </table></div> : <p className={styles.empty}>No stock opname sessions yet.</p>}
 
-      {selectedSession ? <div className={styles.sessionArea}>
+      {showSession && selectedSession && typeof document !== 'undefined' ? createPortal(<div className={`${styles.backdrop} ${styles.sessionBackdrop}`}><div className={styles.sessionModal} role="dialog" aria-modal="true" aria-labelledby="so-session-title"><div className={styles.sessionArea}>
+        {error ? <p role="alert" className={styles.error}>{error}</p> : null}
+        {notice ? <p role="status" className={styles.notice}>{notice}</p> : null}
         <div className={styles.sessionHeading}>
-          <div><h3>{sessionCode(selectedSession.id)} <span className={styles.scope}>{selectedSession.scope}</span></h3>
-            <p>{selectedSession.notes || 'Arkline location count'} · {fmt(selectedSession.completed_locations)} of {fmt(selectedSession.location_count)} locations completed</p>
+          <div><h3 id="so-session-title">{sessionCode(selectedSession.id)} <span className={styles.scope}>{selectedSessionMeta?.selection_mode === 'PRODUCT' ? `${(selectedSessionMeta.selected_skus || [selectedSessionMeta.selected_sku]).filter(Boolean).length} SKU · ` : ''}{selectedSession.scope}</span></h3>
           </div>
           <div className={styles.sessionActions}>
-            {editable && (selectedSession.created_by === currentUserId || canPost) ? <button type="button" className={styles.ghostButton} onClick={cancelSession} disabled={busy}><X size={16} /> Cancel</button> : null}
+            {editable && (selectedSession.created_by === currentUserId || canPost) ? <button type="button" className={`${styles.ghostButton} ${styles.deleteSession}`} onClick={cancelSession} disabled={busy || dirty || sessionHasChanges} title={dirty || sessionHasChanges ? 'Only untouched sessions can be deleted' : 'Delete empty session'}><Trash2 size={16} /> Delete session</button> : null}
             {canPost && selectedSession.status === 'REVIEW' ? <button type="button" className={styles.primaryButton} onClick={openReview} disabled={busy}>Review & Post</button> : null}
+            <button type="button" className={styles.iconButton} onClick={closeSession} disabled={busy} aria-label="Close stock opname" title="Close"><X size={18} /></button>
           </div>
         </div>
         <div className={styles.progressTrack} role="progressbar" aria-label="Locations completed" aria-valuenow={summaryPercent(selectedSession.completed_locations, selectedSession.location_count)} aria-valuemin="0" aria-valuemax="100"><span style={{ width: `${summaryPercent(selectedSession.completed_locations, selectedSession.location_count)}%` }} /></div>
@@ -380,8 +542,20 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
           <span>+{fmt(selectedSession.added_qty)} / -{fmt(selectedSession.removed_qty)} pcs</span>
         </div>
         <div className={styles.workGrid}>
+          {countSelectionMode === 'PRODUCT' ? <label className={styles.countProductFilter}>SKU / Product
+            <select className={styles.input} value={countProductSku} disabled={busy || sessionProductsLoading} onChange={(event) => selectCountProduct(event.target.value)}>
+              <option value="">{sessionProductsLoading ? 'Loading products...' : 'All session products'}</option>
+              {countProductOptions.map((product) => <option key={product.sku} value={product.sku}>{product.sku}{product.name ? ` | ${product.name}` : ''}</option>)}
+            </select>
+          </label> : null}
+          <label className={styles.mobileLocation}>Counting location
+            <select className={styles.input} value={selectedLocationId || ''} disabled={busy} onChange={(event) => selectLocation(Number(event.target.value))}>
+              <option value="" disabled>Select location</option>
+              {scopedLocations.map((row) => <option key={row.id} value={row.rack_location_id}>{locationInfo.get(row.rack_location_id)?.location_name || `Location ${row.rack_location_id}`}{row.completed_at ? ' - Counted' : ''}</option>)}
+            </select>
+          </label>
           <div className={styles.locationPane}>
-            <div className={styles.paneHeading}><h4>Locations</h4><span>{locations.length}</span></div>
+            <div className={styles.paneHeading}><h4>Locations</h4><span>{scopedLocations.length}</span></div>
             <input className={styles.input} type="search" placeholder="Search location" aria-label="Search location" value={locationSearch} onChange={(event) => setLocationSearch(event.target.value)} />
             <div className={styles.locationList}>{filteredLocations.map((row) => {
               const info = locationInfo.get(row.rack_location_id)
@@ -393,40 +567,39 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
           </div>
           <div className={styles.countPane}>
             {selectedLocation ? <>
-              <div className={styles.paneHeading}><div><h4>{locationInfo.get(selectedLocationId)?.location_name || `Location ${selectedLocationId}`}</h4><span>{selectedLocation.completed_at ? 'Location counted' : 'Count in progress'} · {items.length} items</span></div>
-                {editable ? <button type="button" className={styles.iconButton} title="Add item found physically" aria-label="Add item" onClick={toggleAddItem}><Plus size={17} /></button> : null}
+              <div className={`${styles.paneHeading} ${styles.countHeading}`}><div className={styles.countLocationIdentity}><h4>{locationInfo.get(selectedLocationId)?.location_name || `Location ${selectedLocationId}`}</h4><span>{selectedLocation.completed_at ? 'Location counted' : 'Count in progress'} · {items.length} items</span></div>
+                {editable ? <button type="button" className={styles.ghostButton} title="Add item found physically" aria-expanded={showAdd} onClick={toggleAddItem}>Add Item</button> : null}
               </div>
               {showAdd && editable ? <div className={styles.addItem}>
                 <label>Found item not listed in WMS</label>
-                <div className={styles.addFields}><div className={styles.productSearch}>
-                  <input className={styles.input} value={newSku} onChange={(event) => { setNewSku(event.target.value); setSelectedProduct(null) }} placeholder="Search Arkline SKU" aria-label="Arkline SKU" />
-                  {products.length && !selectedProduct ? <div className={styles.suggestions}>{products.map((product) => <button type="button" key={product.sku_induk} onClick={() => { setSelectedProduct(product); setNewSku(product.sku_induk); setProducts([]) }}><strong>{product.sku_induk}</strong><span>{product.nama_produk}</span></button>)}</div> : null}
+                <div className={styles.addFields}><div className={styles.productSearch} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setShowAddProductOptions(false) }}>
+                  <input className={styles.input} value={newSku} autoComplete="off" readOnly={selectedSessionMeta?.selection_mode === 'PRODUCT' && (selectedSessionMeta.selected_skus || [selectedSessionMeta.selected_sku]).length === 1} onFocus={() => setShowAddProductOptions(true)} onClick={() => setShowAddProductOptions(true)} onKeyDown={(event) => { if (event.key === 'Escape' && showAddProductOptions) { event.stopPropagation(); setShowAddProductOptions(false) } }} onChange={(event) => { setNewSku(event.target.value); setSelectedProduct(null); setShowAddProductOptions(true) }} placeholder="Search Arkline SKU" aria-label="Arkline SKU" />
+                  {showAddProductOptions && (!selectedSessionMeta || selectedSessionMeta.selection_mode !== 'PRODUCT' || (selectedSessionMeta.selected_skus || [selectedSessionMeta.selected_sku]).length > 1) && products.length ? <div className={styles.suggestions}>{products.map((product) => <button type="button" key={product.sku_induk} onClick={() => { setSelectedProduct(product); setNewSku(product.sku_induk); setProducts([]); setShowAddProductOptions(false) }}><strong>{product.sku_induk}</strong><span>{product.nama_produk}</span></button>)}</div> : null}
                 </div><select className={styles.input} value={newSize} onChange={(event) => setNewSize(event.target.value)} aria-label="Size"><option value="">Size</option>{SIZES.map((value) => <option key={value}>{value}</option>)}</select>
-                  <button type="button" className={styles.primaryButton} onClick={addItem} disabled={busy || !selectedProduct || !newSize}>Add</button></div>
+                  <button type="button" className={styles.primaryButton} onClick={addItem} disabled={busy || !(selectedProduct || (selectedSessionMeta?.selection_mode === 'PRODUCT' && (selectedSessionMeta.selected_skus || [selectedSessionMeta.selected_sku]).length === 1)) || !newSize}>Add</button></div>
               </div> : null}
-              {items.length ? <div className={styles.tableScroll}><table className={styles.table}>
+              {items.length ? <div className={`${styles.tableScroll} ${styles.countTableScroll}`}><table className={`${styles.table} ${styles.countTable}`}>
                 <thead><tr><th>SKU / Product</th><th>Size</th><th className={styles.num}>WMS</th><th className={styles.num}>Adjust + / -</th><th className={styles.num}>Physical after SO</th><th>Reason if different</th></tr></thead>
                 <tbody>{items.map((row) => {
                   const draft = drafts[row.id] || { delta: '', reason: '' }
                   const variance = draft.delta === '' ? null : Number(draft.delta)
                   return <tr key={row.id}>
-                    <td className={styles.productCell}><strong>{row.sku_id || '-'}</strong><span>{row.item_name}</span></td><td>{row.size || '-'}</td><td className={styles.num}>{fmt(row.system_qty)}</td>
-                    <td><input className={`${styles.input} ${styles.qtyInput}`} type="number" step="1" inputMode="decimal" placeholder="0" value={draft.delta} disabled={!editable || busy} aria-label={`Adjustment ${row.sku_id}`} onChange={(event) => setDrafts((current) => ({ ...current, [row.id]: { ...current[row.id], delta: event.target.value } }))} /></td>
-                    <td className={`${styles.num} ${variance == null ? '' : variance > 0 ? styles.positive : variance < 0 ? styles.negative : ''}`}>{variance == null ? '-' : fmt(Number(row.system_qty) + variance)}</td>
-                    <td><input className={styles.input} value={draft.reason} disabled={!editable || busy} placeholder={variance ? 'Required' : 'Optional'} aria-label={`Reason ${row.sku_id}`} onChange={(event) => setDrafts((current) => ({ ...current, [row.id]: { ...current[row.id], reason: event.target.value } }))} /></td>
+                    <td className={styles.productCell}><strong>{row.sku_id || '-'}</strong><span>{row.item_name}</span></td><td data-label="Size">{row.size || '-'}</td><td data-label="WMS qty" className={styles.num}>{fmt(row.system_qty)}</td>
+                    <td data-label="Difference"><input className={`${styles.input} ${styles.qtyInput} ${styles.desktopCount}`} type="number" step="1" inputMode="decimal" placeholder="0" value={draft.delta} disabled={!editable || busy} aria-label={`Adjustment ${row.sku_id} ${row.size || '-'}`} onChange={(event) => setDrafts((current) => ({ ...current, [row.id]: { ...current[row.id], delta: event.target.value } }))} /><span className={`${styles.mobileCount} ${variance > 0 ? styles.positive : variance < 0 ? styles.negative : ''}`}>{variance == null ? '-' : `${variance > 0 ? '+' : ''}${fmt(variance)}`}</span></td>
+                    <td data-label="Physical qty" className={`${styles.physicalCell} ${styles.num}`}><span className={styles.desktopCount}>{variance == null ? '-' : fmt(Number(row.system_qty) + variance)}</span><input className={`${styles.input} ${styles.mobileCount}`} type="number" inputMode="numeric" min="0" step="1" value={variance == null ? '' : Number(row.system_qty) + variance} placeholder="Qty" disabled={!editable || busy} aria-label={`Physical qty ${row.sku_id} ${row.size || '-'}`} onChange={(event) => { const value = event.target.value; setDrafts((current) => ({ ...current, [row.id]: { ...current[row.id], delta: value === '' ? '' : String(Number(value) - Number(row.system_qty)) } })) }} /></td>
+                    <td data-label="Reason if different" className={styles.reasonCell}><input className={styles.input} value={draft.reason} disabled={!editable || busy} placeholder={variance ? 'Required' : 'Optional'} aria-label={`Reason ${row.sku_id} ${row.size || '-'}`} onChange={(event) => setDrafts((current) => ({ ...current, [row.id]: { ...current[row.id], reason: event.target.value } }))} /></td>
                   </tr>
                 })}</tbody>
               </table></div> : <p className={styles.empty}>No WMS items here. Verify that the location is physically empty, or add an item found during counting.</p>}
-              {editable ? <div className={styles.countActions}><span>{selectedVariance > 0 ? '+' : ''}{fmt(selectedVariance)} pcs in this location</span><button type="button" className={styles.ghostButton} onClick={() => saveLocation(false)} disabled={busy || !dirty}>Save draft</button><button type="button" className={styles.primaryButton} onClick={() => saveLocation(true)} disabled={busy}><Check size={17} /> Save & complete location</button></div> : null}
+              {editable ? <div className={styles.countActions}><span>{selectedVariance > 0 ? '+' : ''}{fmt(selectedVariance)} pcs in this location{dirty ? ' · Unsaved' : ''}</span><button type="button" className={styles.ghostButton} onClick={() => saveLocation(false)} disabled={busy || !dirty}>Save draft</button><button type="button" className={styles.primaryButton} onClick={() => saveLocation(true)} disabled={busy}><Check size={17} /> Complete location</button></div> : null}
             </> : <p className={styles.empty}>Select a location to review its count.</p>}
           </div>
         </div>
-      </div> : null}
+      </div></div></div>, document.body) : null}
 
-      <div className={styles.sectionHeading}><h3>Next to count</h3><span>Oldest location first</span></div>
-      <div className={styles.nextList}>{cycle.slice(0, 6).map((row) => <div key={row.rack_location_id}><strong>{row.location_name}</strong><span>{row.location_type}</span><small>{row.last_posted_at ? `Last SO ${dateTime(row.last_posted_at)}` : 'Never counted'}</small></div>)}</div>
-
-      <div className={styles.sectionHeading}><h3>Posted reports</h3><span>Filter by period, session, or SKU</span></div>
+      {showReports && typeof document !== 'undefined' ? createPortal(<div className={styles.backdrop}><div className={styles.reviewModal} role="dialog" aria-modal="true" aria-labelledby="so-reports-title">
+        <div className={styles.modalHead}><h3 id="so-reports-title">Posted reports</h3><button type="button" className={styles.iconButton} onClick={() => setShowReports(false)} aria-label="Close reports"><X size={18} /></button></div>
+        {error ? <p role="alert" className={styles.error}>{error}</p> : null}
       <div className={styles.reportFilters}>
         <label>From<input className={styles.input} type="date" value={reportFrom} onChange={(event) => setReportFrom(event.target.value)} /></label>
         <label>To<input className={styles.input} type="date" value={reportTo} onChange={(event) => setReportTo(event.target.value)} /></label>
@@ -435,9 +608,40 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
         <div className={styles.reportActions}><button type="button" className={styles.ghostButton} onClick={() => fetchReport(false)} disabled={reportLoading}>Show report</button><button type="button" className={styles.iconButton} onClick={() => outputReport('csv')} disabled={reportLoading} title="Download CSV" aria-label="Download CSV"><Download size={17} /></button><button type="button" className={styles.iconButton} onClick={() => outputReport('print')} disabled={reportLoading} title="Print report" aria-label="Print report"><Printer size={17} /></button></div>
       </div>
       {reportLoading ? <p className={styles.empty}>Loading report...</p> : reportRows.length ? <div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Session</th><th>Posted</th><th>Location</th><th>SKU / Product</th><th>Size</th><th className={styles.num}>WMS</th><th className={styles.num}>Physical</th><th className={styles.num}>+ / -</th><th>Reason</th></tr></thead><tbody>{reportRows.map((row, index) => <tr key={`${row.session_id}-${row.location_name}-${row.sku_id}-${row.size}-${index}`}><td>{sessionCode(row.session_id)}</td><td>{dateTime(row.posted_at)}</td><td>{row.location_name}</td><td className={styles.productCell}><strong>{row.sku_id}</strong><span>{row.item_name}</span></td><td>{row.size || '-'}</td><td className={styles.num}>{fmt(row.system_qty)}</td><td className={styles.num}>{fmt(row.counted_qty)}</td><td className={styles.num}>{row.variance_qty > 0 ? '+' : ''}{fmt(row.variance_qty)}</td><td>{row.reason || '-'}</td></tr>)}</tbody></table><p className={styles.reportLimit}>Showing first {reportRows.length} rows. Print or download includes all matching rows.</p></div> : null}
+      </div></div>, document.body) : null}
     </>}
 
-    {showCreate && typeof document !== 'undefined' ? createPortal(<div className={styles.backdrop} onMouseDown={(event) => { if (event.target === event.currentTarget) setShowCreate(false) }}><div className={styles.modal} role="dialog" aria-modal="true" aria-labelledby="new-so-title"><div className={styles.modalHead}><h3 id="new-so-title">New Stock Opname</h3><button type="button" className={styles.iconButton} onClick={() => setShowCreate(false)} aria-label="Close"><X size={18} /></button></div><p>Arkline stock at active warehouse locations will be captured as the starting balance.</p>{error ? <p role="alert" className={styles.error}>{error}</p> : null}<label>Scope<select className={styles.input} value={scope} onChange={(event) => setScope(event.target.value)}><option value="FULL">Full · Pallet & Shelving</option><option value="PALLET">Pallet</option><option value="SHELVING">Shelving</option></select></label><label>Session note<textarea className={styles.input} rows="3" value={sessionNote} onChange={(event) => setSessionNote(event.target.value)} placeholder="Optional" /></label><div className={styles.modalActions}><button type="button" className={styles.ghostButton} onClick={() => setShowCreate(false)}>Cancel</button><button type="button" className={styles.primaryButton} onClick={createSession} disabled={busy}>{busy ? 'Creating...' : 'Create session'}</button></div></div></div>, document.body) : null}
+    {showCreate && typeof document !== 'undefined' ? createPortal(<div className={styles.backdrop}><div className={styles.modal} role="dialog" aria-modal="true" aria-labelledby="new-so-title">
+      <div className={styles.modalHead}><h3 id="new-so-title">New Stock Opname</h3><button type="button" className={styles.iconButton} onClick={() => setShowCreate(false)} aria-label="Close"><X size={18} /></button></div>
+      {error ? <p role="alert" className={styles.error}>{error}</p> : null}
+      <div className={styles.modeToggle} role="group" aria-label="Stock opname method">
+        {[['PRODUCT', 'Product Based'], ['LOCATION', 'Location Based']].map(([value, label]) => <button key={value} type="button" aria-pressed={sessionMode === value} onClick={() => { setSessionMode(value); setScope(value === 'PRODUCT' ? 'FULL' : 'PALLET'); setCreateLocationIds([]); setError('') }}>{label}</button>)}
+      </div>
+      {sessionMode === 'PRODUCT' ? <>
+        <div className={styles.createProductField} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setShowCreateProductOptions(false) }}>
+          <label htmlFor="stock-opname-create-sku">Arkline SKU / Product</label>
+          <input id="stock-opname-create-sku" className={styles.input} type="search" autoComplete="off" value={createSkuSearch}
+            onFocus={() => setShowCreateProductOptions(true)}
+            onClick={() => setShowCreateProductOptions(true)}
+            onChange={(event) => { setCreateSkuSearch(event.target.value); setShowCreateProductOptions(true) }}
+            placeholder="Search SKU or product name" />
+          {showCreateProductOptions ? <div className={styles.createResults} role="listbox" aria-label="Arkline products">
+            {createProductsLoading ? <span className={styles.resultEmpty}>Loading products...</span>
+              : createProducts.length ? createProducts.map((product) => <button type="button" role="option" aria-selected="false" key={product.sku_induk} onClick={() => { setCreateSelectedProducts((current) => current.some((item) => item.sku_induk === product.sku_induk) ? current : [...current, product]); setCreateSkuSearch(''); setShowCreateProductOptions(false) }}><strong>{product.sku_induk}</strong><span>{product.nama_produk}</span></button>)
+                : <span className={styles.resultEmpty}>No matching products</span>}
+          </div> : null}
+        </div>
+        {createSelectedProducts.length ? <div className={styles.selectedProducts} aria-label="Selected products">{createSelectedProducts.map((product) => <div key={product.sku_induk} className={styles.selectedProduct}><span><strong>{product.sku_induk}</strong> {product.nama_produk}</span><button type="button" onClick={() => setCreateSelectedProducts((current) => current.filter((item) => item.sku_induk !== product.sku_induk))} aria-label={`Remove ${product.sku_induk}`} title="Remove product"><X size={16} /></button></div>)}</div> : null}
+        <label>Location scope<select className={styles.input} value={scope} onChange={(event) => setScope(event.target.value)}><option value="FULL">All locations</option><option value="PALLET">Pallet only</option><option value="SHELVING">Shelving only</option></select></label>
+      </> : <>
+        <label>Location type<select className={styles.input} value={scope} onChange={(event) => { setScope(event.target.value); setCreateLocationIds([]) }}><option value="PALLET">Pallet</option><option value="SHELVING">Shelving</option></select></label>
+        <label>SEARCH LOCATION<input className={`${styles.input} ${styles.locationSearchInput}`} type="search" value={createLocationSearch} onChange={(event) => setCreateLocationSearch(event.target.value.toUpperCase())} placeholder="SEARCH LOCATION" /></label>
+        <div className={styles.createLocationList} role="group" aria-label="Choose locations">{cycle.filter((row) => row.location_type?.toUpperCase() === scope && row.location_name?.toLowerCase().includes(createLocationSearch.toLowerCase())).map((row) => <label key={row.rack_location_id}><input type="checkbox" checked={createLocationIds.includes(row.rack_location_id)} onChange={(event) => setCreateLocationIds((current) => event.target.checked ? [...current, row.rack_location_id] : current.filter((id) => id !== row.rack_location_id))} /><span>{row.location_name}</span></label>)}</div>
+        <span className={styles.selectionCount}>{createLocationIds.length} selected</span>
+      </>}
+      <label>Session note<textarea className={styles.input} rows="2" value={sessionNote} onChange={(event) => setSessionNote(event.target.value)} placeholder="Optional" /></label>
+      <div className={styles.modalActions}><button type="button" className={styles.ghostButton} onClick={() => setShowCreate(false)}>Cancel</button><button type="button" className={styles.primaryButton} onClick={createSession} disabled={busy || (sessionMode === 'PRODUCT' ? !createSelectedProducts.length : !createLocationIds.length)}>{busy ? 'Creating...' : 'Create session'}</button></div>
+    </div></div>, document.body) : null}
     {showReview && typeof document !== 'undefined' ? createPortal(<div className={styles.backdrop}><div className={styles.reviewModal} role="dialog" aria-modal="true" aria-labelledby="review-so-title"><div className={styles.modalHead}><div><h3 id="review-so-title">Review {sessionCode(selectedId)}</h3><p>{selectedSession?.scope} · {fmt(selectedSession?.location_count)} locations · {fmt(selectedSession?.difference_items)} differing items</p></div><button type="button" className={styles.iconButton} onClick={() => setShowReview(false)} aria-label="Close review"><X size={18} /></button></div>{error ? <p role="alert" className={styles.error}>{error}</p> : null}{reviewLoading ? <p className={styles.empty}>Loading differences...</p> : reviewRows.length ? <div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Location</th><th>SKU / Product</th><th>Size</th><th className={styles.num}>WMS</th><th className={styles.num}>Adjust</th><th className={styles.num}>Physical</th><th>Reason</th></tr></thead><tbody>{reviewRows.map((row) => { const delta = Number(row.counted_qty) - Number(row.system_qty); return <tr key={row.id}><td>{locationInfo.get(row.rack_location_id)?.location_name || row.rack_location_id}</td><td className={styles.productCell}><strong>{row.sku_id}</strong><span>{row.item_name}</span></td><td>{row.size || '-'}</td><td className={styles.num}>{fmt(row.system_qty)}</td><td className={`${styles.num} ${delta > 0 ? styles.positive : styles.negative}`}>{delta > 0 ? '+' : ''}{fmt(delta)}</td><td className={styles.num}>{fmt(row.counted_qty)}</td><td>{row.reason}</td></tr> })}</tbody></table></div> : <p className={styles.empty}>All counted items match WMS. Posting will record the completed count without changing stock.</p>}<div className={styles.modalActions}><button type="button" className={styles.ghostButton} onClick={() => setShowReview(false)}>Back</button><button type="button" className={styles.primaryButton} onClick={postSession} disabled={busy || reviewLoading}>{busy ? 'Posting...' : 'Post Stock Opname'}</button></div></div></div>, document.body) : null}
   </section>
 }
