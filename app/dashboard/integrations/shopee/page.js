@@ -4,6 +4,7 @@ import { shopeeAdmin } from '@/lib/shopee/admin'
 import { shopeeConfig, shopeeConfigIssues } from '@/lib/shopee/client'
 import { createAdminClient } from '@/utils/supabase/admin'
 import styles from './page.module.css'
+import SandboxDiagnostic from './sandbox-diagnostic'
 
 export const dynamic = 'force-dynamic'
 
@@ -44,5 +45,10 @@ export default async function ShopeePage({ searchParams }) {
       </form>
       {data?.length ? <ul>{data.map(row => <li key={row.shop_id}>{row.shop_name || 'Shopee'} · Shop ID {row.shop_id}</li>)}</ul> : !error && <p>Belum ada toko terhubung.</p>}
     </section>
+    {configured && process.env.SHOPEE_API_BASE_URL !== 'https://partner.shopeemobile.com' &&
+      <section className={styles.panel}>
+        <h2>Diagnostik Sandbox</h2>
+        <SandboxDiagnostic />
+      </section>}
   </main>
 }
