@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { randomBytes } from 'node:crypto'
 import { shopeeAdmin } from '@/lib/shopee/admin'
-import { shopeeConfig, signedUrl } from '@/lib/shopee/client'
+import { shopeeConfig } from '@/lib/shopee/client'
 
 export const runtime = 'nodejs'
 
@@ -16,10 +16,15 @@ export async function POST(request) {
     return NextResponse.json({ error: 'Invalid origin' }, { status: 403 })
   }
   const state = randomBytes(32).toString('hex')
-  const callback = new URL(config.redirectUrl)
-  callback.searchParams.set('state', state)
-  const url = signedUrl(config, '/api/v2/shop/auth_partner')
-  url.searchParams.set('redirect', callback.toString())
+  const sandbox = config.baseUrl !== 'https://partner.shopeemobile.com'
+  const url = new URL(sandbox
+    ? 'https://open.test-stable.shopee.com/auth'
+    : 'https://open.shopee.com/auth')
+  url.searchParams.set('auth_type', 'seller')
+  url.searchParams.set('partner_id', config.partnerId)
+  url.searchParams.set('redirect_uri', config.redirectUrl)
+  url.searchParams.set('response_type', 'code')
+  url.searchParams.set('state', state)
   const response = NextResponse.redirect(url, 303)
   response.cookies.set('shopee_oauth_state', state, { httpOnly: true, secure: true,
     sameSite: 'lax', path: '/api/shopee', maxAge: 600 })
