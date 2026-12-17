@@ -25,15 +25,18 @@ export async function GET(request) {
   if (!/^[a-f0-9]{64}$/.test(state) || !/^[a-f0-9]{64}$/.test(cookie) ||
     !timingSafeEqual(Buffer.from(state), Buffer.from(cookie)) || !code || !/^\d+$/.test(shopId) ||
     !Number.isSafeInteger(Number(shopId))) return finish('invalid_callback')
+  let stage = 'token'
   try {
     const config = shopeeConfig()
     const tokens = await shopeeRequest(signedUrl(config, '/api/v2/auth/token/get'), {
       partner_id: Number(config.partnerId), shop_id: Number(shopId), code })
     if (!tokens.access_token || !tokens.refresh_token || !Number.isFinite(tokens.expire_in)) {
-      return finish('connection_failed')
+      return finish('token_response_invalid')
     }
+    stage = 'shop'
     const shop = await shopeeRequest(signedUrl(config, '/api/v2/shop/get_shop_info', {
       accessToken: tokens.access_token, shopId }))
+    stage = 'storage'
     const { error } = await createAdminClient().from('shopee_connections').upsert({
       shop_id: shopId, shop_name: shop.shop_name || null,
       access_token_encrypted: encryptToken(tokens.access_token, config.encryptionKey),
@@ -43,7 +46,8 @@ export async function GET(request) {
     }, { onConflict: 'shop_id' })
     if (error) return finish('storage_failed')
     return finish('connected')
-  } catch {
-    return finish('connection_failed')
+  } catch (error) {
+    const code = error?.shopeeCode || 'request_failed'
+    return finish(stage + '_' + code)
   }
 }
