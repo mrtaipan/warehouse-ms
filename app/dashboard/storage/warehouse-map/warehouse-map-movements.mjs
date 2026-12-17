@@ -9,6 +9,8 @@ const MOVEMENT_LABELS = {
   CUSTOMER_RETURN_IN: 'Customer return',
   CUSTOMER_REPLACEMENT_OUT: 'Replacement out',
   QC_RECHECK_OUT: 'Re-QC',
+  QC_ALLOCATION_OUT: 'Allocated to QC',
+  QC_ALLOCATION_IN: 'QC allocation reversed',
   REJECT_OUT: 'To reject storage',
   LOAN_OUT: 'Dipinjam',
   LOAN_RETURN: 'Kembali dari peminjaman',

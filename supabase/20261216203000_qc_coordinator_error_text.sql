@@ -1,0 +1,25 @@
+begin;
+
+do $migration$
+declare
+  v_signature text;
+  v_definition text;
+  v_old_message text := 'Authorized Issue only by QC Coordinator or Admin';
+  v_new_message text := 'Authorized Issue only by QC Coordinator';
+begin
+  foreach v_signature in array array[
+    'public.issue_warehouse_loan_item_reject(uuid, uuid[], integer)',
+    'public.complete_arkline_restock_from_reject(uuid, uuid[], integer, text, text)'
+  ] loop
+    select pg_catalog.pg_get_functiondef(v_signature::regprocedure) into v_definition;
+    v_definition := pg_catalog.replace(v_definition, v_old_message, v_new_message);
+    if pg_catalog.strpos(v_definition, v_new_message) = 0 then
+      raise exception 'QC Coordinator error text update did not apply to %', v_signature;
+    end if;
+    execute v_definition;
+  end loop;
+end;
+$migration$;
+
+notify pgrst, 'reload schema';
+commit;

@@ -125,12 +125,19 @@ export function drawInboundReportPdf(doc, report, photos = new Map(), font = 'he
     doc.text(label.toUpperCase(), x, y)
   }
   metaLabel('GRN Number', MARGIN)
-  metaLabel('Supplier', MARGIN + 66)
+  metaLabel('Supplier', MARGIN + 58)
+  metaLabel('Target Selesai PL', MARGIN + 125)
   y += 5
-  const supplierLines = linesOf(report.supplierName, CONTENT_WIDTH - 70, 9)
+  const supplierLines = linesOf(report.supplierName, 61, 9)
   setFont(9, 'bold')
   doc.text(text(report.grnNumber), MARGIN, y)
-  doc.text(supplierLines, MARGIN + 66, y)
+  doc.text(supplierLines, MARGIN + 58, y)
+  const targetDate = report.packingTargetDate
+    ? new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' })
+      .format(new Date(`${report.packingTargetDate}T00:00:00Z`))
+    : '-'
+  setFont(9, 'bold')
+  doc.text(targetDate, MARGIN + 125, y)
   y += Math.max(1, supplierLines.length) * 4.2 + 4
   metaLabel('Item Name', MARGIN)
   y += 5

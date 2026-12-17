@@ -173,7 +173,22 @@ async function fetchSourceOptions(row) {
       size: entry.size || row.size || null,
     }))
 
-  return Array.from(new Map(rawOptions.map((item) => [String(item.storageId), item])).values())
+  const wmsOptions = Array.from(new Map(rawOptions.map((item) => [String(item.storageId), item])).values())
+  if (normalizeRequestSource(row.source_type) !== 'ARKLINE' || wmsOptions.length > 0) return wmsOptions
+
+  const { data: rejectRows, error: rejectError } = await supabase.rpc('list_arkline_restock_reject_sources', { p_request_id: row.id })
+  if (rejectError) throw rejectError
+  return (rejectRows || []).map((entry) => {
+    const sourceIds = Array.isArray(entry.source_ids) ? entry.source_ids.map(String) : []
+    const koli = String(entry.koli_number || '').trim()
+    return {
+      value: `REJECT_KOLI:${sourceIds[0] || koli}`,
+      sourceType: 'REJECT_KOLI',
+      sourceIds,
+      label: `Reject Storage / ${/^koli\b/i.test(koli) ? koli : `Koli ${koli}`}`,
+      qty: Number(entry.available_qty || 0),
+    }
+  }).filter((entry) => entry.sourceIds.length && entry.qty > 0)
 }
 
 async function fetchLoanSourceOptions(row) {
@@ -289,6 +304,8 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
   const [sourceOptions, setSourceOptions] = useState([])
   const [selectedSourceValue, setSelectedSourceValue] = useState('unrecorded')
   const [manualLoanSource, setManualLoanSource] = useState('')
+  const [rejectReleaseReason, setRejectReleaseReason] = useState('')
+  const [rejectReleaseDestination, setRejectReleaseDestination] = useState('')
   const [loadingSourceOptions, setLoadingSourceOptions] = useState(false)
   const [sourceFilter, setSourceFilter] = useState('all')
   const [error, setError] = useState('')
@@ -376,6 +393,8 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
     setSourceOptions([])
     setSelectedSourceValue(row.requestKind === 'LOAN' || row.destination_area === 'RETUR_KEEPING' || normalizeRequestSource(row.source_type) === 'ARKLINE' ? '' : 'unrecorded')
     setManualLoanSource('')
+    setRejectReleaseReason('')
+    setRejectReleaseDestination('')
     setLoadingSourceOptions(true)
     setError('')
     setSuccess('')
@@ -404,7 +423,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
       }
       const options = await fetchSourceOptions(row)
       setSourceOptions(options)
-      setSelectedSourceValue(options[0]?.storageId ? String(options[0].storageId) : normalizeRequestSource(row.source_type) === 'ARKLINE' ? '' : 'unrecorded')
+      setSelectedSourceValue(options[0]?.value || (options[0]?.storageId ? String(options[0].storageId) : normalizeRequestSource(row.source_type) === 'ARKLINE' ? '' : 'unrecorded'))
       const refreshedTakeFrom = buildLocationSummary(options)
       if (refreshedTakeFrom) {
         setSelectedRequest((currentRequest) =>
@@ -426,6 +445,8 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
     setSourceOptions([])
     setSelectedSourceValue('unrecorded')
     setManualLoanSource('')
+    setRejectReleaseReason('')
+    setRejectReleaseDestination('')
     setLoadingSourceOptions(false)
     setError('')
   }
@@ -508,6 +529,37 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
       selectedSourceValue && selectedSourceValue !== 'unrecorded' ? Number(selectedSourceValue) : null
 
     if (normalizeRequestSource(selectedRequest.source_type) === 'ARKLINE') {
+      const rejectSource = sourceOptions.find((option) => option.sourceType === 'REJECT_KOLI' && option.value === selectedSourceValue)
+      if (rejectSource) {
+        if (fulfilledQty > rejectSource.qty) {
+          setError('Choose a reject koli with enough available quantity.')
+          setCompletingId('')
+          return
+        }
+        if (!rejectReleaseReason.trim() || !rejectReleaseDestination.trim()) {
+          setError('Reason and Destination are required to issue from Reject Storage.')
+          setCompletingId('')
+          return
+        }
+        try {
+          const { error: completeError } = await supabase.rpc('complete_arkline_restock_from_reject', {
+            p_request_id: selectedRequest.id,
+            p_source_ids: rejectSource.sourceIds,
+            p_qty: fulfilledQty,
+            p_reason: rejectReleaseReason.trim(),
+            p_destination: rejectReleaseDestination.trim(),
+          })
+          if (completeError) throw completeError
+          await refreshRequests(false)
+          closeCompleteModal()
+          setSuccess(`Reject Storage released and request completed for ${selectedRequest.requester_name}.`)
+        } catch (completeError) {
+          setError(completeError.message || 'Failed to release Arkline reject stock.')
+        } finally {
+          setCompletingId('')
+        }
+        return
+      }
       if (!selectedSourceStorageId) {
         setError('Choose an Arkline pallet with enough stock.')
         setCompletingId('')
@@ -820,7 +872,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
                   <strong style={styles.noteValue}>{selectedRequest.note}</strong>
                 </div>
               ) : null}
-              {error ? <p style={styles.error} role="alert">{error}</p> : null}
+              {error && error !== 'Authorized Issue only by QC Coordinator' ? <p style={styles.error} role="alert">{error}</p> : null}
 
                 <div style={styles.requestCell}>
                   <label style={styles.requestLabel}>Take Source</label>
@@ -834,8 +886,8 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
                             <input
                               type="radio"
                               name="takeSource"
-                              value={selectedRequest.requestKind === 'LOAN' ? option.value : selectedRequest.destination_area === 'RETUR_KEEPING' ? `${option.sourceKind}:${option.sourceId}` : String(option.storageId)}
-                              checked={selectedSourceValue === (selectedRequest.requestKind === 'LOAN' ? option.value : selectedRequest.destination_area === 'RETUR_KEEPING' ? `${option.sourceKind}:${option.sourceId}` : String(option.storageId))}
+                              value={selectedRequest.requestKind === 'LOAN' || option.sourceType === 'REJECT_KOLI' ? option.value : selectedRequest.destination_area === 'RETUR_KEEPING' ? `${option.sourceKind}:${option.sourceId}` : String(option.storageId)}
+                              checked={selectedSourceValue === (selectedRequest.requestKind === 'LOAN' || option.sourceType === 'REJECT_KOLI' ? option.value : selectedRequest.destination_area === 'RETUR_KEEPING' ? `${option.sourceKind}:${option.sourceId}` : String(option.storageId))}
                               onChange={(event) => setSelectedSourceValue(event.target.value)}
                             />
                             <span style={styles.sourceOptionText}>
@@ -863,12 +915,18 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
                           <span style={styles.sourceOptionText}>Location is not found</span>
                         </label> : null}
                         {selectedRequest.requestKind !== 'LOAN' && selectedRequest.destination_area !== 'RETUR_KEEPING' && normalizeRequestSource(selectedRequest.source_type) === 'ARKLINE' && sourceOptions.length === 0 ? (
-                          <div style={styles.sourceLoadingBox}>No matching Arkline pallet stock.</div>
+                          <div style={styles.sourceLoadingBox}>No matching WMS in stock &amp; reject storage.</div>
                         ) : null}
                       </>
                     )}
                   </div>
                   {selectedRequest.requestKind === 'LOAN' && selectedSourceValue === 'OTHER' ? <input aria-label="Other source location" value={manualLoanSource} onChange={(event) => setManualLoanSource(event.target.value)} maxLength={160} placeholder="Type source location" style={styles.modalInput} /> : null}
+                  {selectedRequest.requestKind !== 'LOAN' && sourceOptions.some((option) => option.sourceType === 'REJECT_KOLI' && option.value === selectedSourceValue) ? <>
+                    <label style={styles.requestLabel} htmlFor="reject-release-reason">Reason</label>
+                    <input id="reject-release-reason" aria-label="Reason for reject release" value={rejectReleaseReason} onChange={(event) => setRejectReleaseReason(event.target.value)} maxLength={500} required placeholder="Reason for release" style={styles.modalInput} />
+                    <label style={styles.requestLabel} htmlFor="reject-release-destination">Destination</label>
+                    <input id="reject-release-destination" aria-label="Reject release destination" value={rejectReleaseDestination} onChange={(event) => setRejectReleaseDestination(event.target.value)} maxLength={200} required placeholder="Destination or recipient" style={styles.modalInput} />
+                  </> : null}
                 </div>
 
                 <div style={styles.requestCell}>
@@ -892,10 +950,11 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
                   <button type="button" onClick={closeCompleteModal} style={styles.modalSecondaryButton} aria-label="Cancel completion" title="Cancel" disabled={completingId === selectedRequest.id}>
                     ×
                   </button>
+                  {error === 'Authorized Issue only by QC Coordinator' ? <span style={styles.authorizationError} role="alert">{error}</span> : null}
                   <button
                     type="submit"
                     style={styles.modalCompleteButton}
-                    disabled={completingId === selectedRequest.id || ((selectedRequest.requestKind === 'LOAN' || selectedRequest.destination_area === 'RETUR_KEEPING' || normalizeRequestSource(selectedRequest.source_type) === 'ARKLINE') && (loadingSourceOptions || !selectedSourceValue))}
+                    disabled={completingId === selectedRequest.id || ((selectedRequest.requestKind === 'LOAN' || selectedRequest.destination_area === 'RETUR_KEEPING' || normalizeRequestSource(selectedRequest.source_type) === 'ARKLINE') && (loadingSourceOptions || !selectedSourceValue)) || (sourceOptions.some((option) => option.sourceType === 'REJECT_KOLI' && option.value === selectedSourceValue) && (!rejectReleaseReason.trim() || !rejectReleaseDestination.trim()))}
                     aria-label={completingId === selectedRequest.id ? 'Processing request' : selectedRequest.requestKind === 'LOAN' ? 'Issue loan item' : 'Complete request'}
                     title={selectedRequest.requestKind === 'LOAN' ? 'Issue loan item' : 'Complete request'}
                   >
@@ -1290,11 +1349,20 @@ const styles = {
   },
   modalActions: {
     display: 'flex',
+    alignItems: 'center',
     justifyContent: 'flex-end',
     gap: '12px',
+    flexWrap: 'wrap',
     flexShrink: 0,
     borderTop: '1px solid #e5e7eb',
     paddingTop: '12px',
+  },
+  authorizationError: {
+    flex: '1 1 140px',
+    color: '#b42318',
+    fontSize: '12px',
+    lineHeight: 1.35,
+    textAlign: 'right',
   },
   modalSecondaryButton: {
     width: '46px',

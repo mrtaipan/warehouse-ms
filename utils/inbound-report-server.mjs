@@ -4,6 +4,7 @@ import { jsPDF } from 'jspdf'
 import { buildSampleQcRows, groupSampleQcByCategory } from './inbound-sample-qc-report.mjs'
 import { drawInboundReportPdf, inboundReportPdfFilename } from './inbound-report-pdf.mjs'
 import { loadInboundReturnSummary } from './inbound-report-returns.mjs'
+import { loadPackingTargetDate } from './inbound-report-packing-target.mjs'
 
 async function allRows(query, pageSize = 1000) {
   const rows = []
@@ -39,7 +40,7 @@ export async function loadInboundReportData(client, inboundId) {
     .single()
   if (error || !inbound) throw new Error(error?.message || 'GRN not found.')
 
-  const [unloadRows, breakdownRows, qcItems, returnSummary] = await Promise.all([
+  const [unloadRows, breakdownRows, qcItems, returnSummary, packingTargetDate] = await Promise.all([
     allRows(client.from('inbound_unload')
       .select('id, inbound_id, brand_id, category_id, product_model_id, product_model_variant_id, model_name, variant_name, photo_url, qty, is_sample, is_product_temporary, koli_sequence')
       .eq('inbound_id', inboundId).order('id')),
@@ -50,6 +51,7 @@ export async function loadInboundReportData(client, inboundId) {
       .select('id, inbound_unload_id, qc_type, qty_a, qty_b, qty_c')
       .eq('inbound_id', inboundId).order('id')),
     loadInboundReturnSummary(client, inboundId),
+    loadPackingTargetDate(client, inbound.grn_number),
   ])
 
   const brandIds = [...unloadRows, ...breakdownRows].map((row) => row.brand_id)
@@ -114,6 +116,7 @@ export async function loadInboundReportData(client, inboundId) {
     grnNumber: inbound.grn_number,
     supplierName: inbound.suppliers?.supplier_name || '-',
     itemName: inbound.item_name || '-',
+    packingTargetDate,
     sjQty: inbound.total_claimed_qty,
     intakeQty: unloadRows.reduce((sum, row) => sum + Number(row.qty || 0), 0),
     ...returnSummary,

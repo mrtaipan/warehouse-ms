@@ -34,6 +34,27 @@ export function getReleasedQtyBySource(rows, sourceType) {
   return amounts
 }
 
+export function RejectStorageReleaseHistory({ rows, items, onClose, getReleasedBy }) {
+  useEffect(() => {
+    function onKeyDown(event) { if (event.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
+  if (typeof document === 'undefined') return null
+  return createPortal(
+    <div className={styles.overlay} onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      <section className={`${styles.dialog} ${styles.historyDialog}`} role="dialog" aria-modal="true" aria-labelledby="reject-release-history-title">
+        <header className={styles.header}>
+          <div><span className={styles.eyebrow}>Reject Storage</span><h2 id="reject-release-history-title">Release History</h2></div>
+          <button type="button" className={styles.close} onClick={onClose} aria-label="Close release history">×</button>
+        </header>
+        {rows.length ? <div className={styles.logScroll}><table className={styles.historyTable}><thead><tr><th>Date</th><th>Koli</th><th>Item</th><th>Qty</th><th>Reason</th><th>Destination</th><th>By</th></tr></thead><tbody>{rows.slice(0, 100).map((row) => { const item = items.find((entry) => String(entry.id) === String(row.regular_reject_id ?? row.arkline_line_id)); return <tr key={row.id}><td>{new Date(row.released_at).toLocaleString('id-ID')}</td><td>{item?.koli || '-'}</td><td>{item?.name || '-'} / {item?.size || '-'}</td><td>{row.qty}</td><td>{row.reason}</td><td>{row.destination || '-'}</td><td>{getReleasedBy ? getReleasedBy(row.released_by) : row.released_by || '-'}</td></tr> })}</tbody></table></div> : <p className={styles.emptyHistory}>Belum ada release history.</p>}
+        <footer><button type="button" onClick={onClose}>Tutup</button></footer>
+      </section>
+    </div>, document.body,
+  )
+}
+
 export default function RejectStorageRelease({ sourceType, items, outbounds, onSaved, onClose, initialItemId = '' }) {
   const initialItem = items.find((item) => String(item.id) === String(initialItemId))
   const [selectedKoli, setSelectedKoli] = useState(initialItem?.koli || '')

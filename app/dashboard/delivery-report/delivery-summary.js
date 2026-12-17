@@ -291,7 +291,8 @@ function LineChart({ values, series, selectedSeries, onSelectSeries, period }) {
 }
 
 export default function DeliverySummary({ lockedGroup: lockedGroupProp = '', isAdmin = false, access = {} }) {
-  const hasSummarySections = ['metrics', 'matrix', 'courier', 'order_chart'].some((key) => access[`summary.${key}`])
+  const canViewOrderChart = isAdmin && Boolean(access['summary.order_chart'])
+  const hasSummarySections = canViewOrderChart || ['metrics', 'matrix', 'courier'].some((key) => access[`summary.${key}`])
   const today = useMemo(() => todayIso(), [])
   const lockedGroup = useMemo(() => normalizeLockedGroup(lockedGroupProp), [lockedGroupProp])
   const visibleGroups = useMemo(() => (lockedGroup ? [lockedGroup] : GROUPS), [lockedGroup])
@@ -603,7 +604,7 @@ export default function DeliverySummary({ lockedGroup: lockedGroupProp = '', isA
           </div>
 
           <section className={styles.filterBar}>
-            {!access['summary.order_chart'] ? ['from', 'to'].map((edge) => <label key={edge}>
+            {!canViewOrderChart ? ['from', 'to'].map((edge) => <label key={edge}>
               <span>DATE {edge.toUpperCase()}</span>
               <input type="date" value={filters[edge]} onChange={(event) => changeChartRange(edge, event.target.value)} />
             </label>) : null}
@@ -731,7 +732,7 @@ export default function DeliverySummary({ lockedGroup: lockedGroupProp = '', isA
           {loading ? <div className={styles.summaryLoading}>Loading courier composition...</div> : couriers.length ? <CourierComposition values={couriers} /> : <EmptyState />}
         </article> : null}
 
-        {access['summary.order_chart'] ? <article className={`${styles.dataCard} ${styles.fullWidth}`}>
+        {canViewOrderChart ? <article className={`${styles.dataCard} ${styles.fullWidth}`}>
           <div className={`${styles.cardTitleRow} ${styles.summaryChartHeader}`}>
             <h2>Order Chart</h2>
             <div className={styles.summaryChartControls}>

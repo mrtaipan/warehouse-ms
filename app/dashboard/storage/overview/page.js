@@ -20,7 +20,7 @@ import StorageLocationGuide, { StorageLocationHelpButton } from '@/components/st
 import StorageMovementGuide from '@/components/storage-movement-guide'
 import StockOpnameClient from '@/components/stock-opname-client'
 import storageGuideStyles from '@/components/storage-location-guide.module.css'
-import RejectStorageRelease, { getReleasedQtyBySource, loadRejectStorageOutbounds } from '@/components/reject-storage-release'
+import RejectStorageRelease, { getReleasedQtyBySource, loadRejectStorageOutbounds, RejectStorageReleaseHistory } from '@/components/reject-storage-release'
 import rejectReleaseStyles from '@/components/reject-storage-release.module.css'
 import arklineReportStyles from '@/app/dashboard/qc/retur-report/retur-report.module.css'
 
@@ -1330,6 +1330,7 @@ export default function StorageOverviewPage() {
   const [rejectReleaseError, setRejectReleaseError] = useState('')
   const [rejectReleaseReady, setRejectReleaseReady] = useState(false)
   const [rejectReleaseEntryId, setRejectReleaseEntryId] = useState(null)
+  const [rejectHistoryOpen, setRejectHistoryOpen] = useState(false)
   const [rejectStorageSource, setRejectStorageSource] = useState(initialRejectStorageSource)
   const [arklineRejectViewMode, setArklineRejectViewMode] = useState('koli')
   const [restockHistoryRows, setRestockHistoryRows] = useState([])
@@ -6647,7 +6648,7 @@ export default function StorageOverviewPage() {
         ) : visibleListMode === 'packaging-supplies' ? (
           <PackagingSuppliesClient canReorder={Boolean(storageAccess.canReorderPackaging)} qrItemId={searchParams.get('packaging_item')} />
         ) : visibleListMode === 'reject-storage' && rejectStorageSource === 'arkline' ? (
-          <ArklineRejectionStoragePanel userEmail={storageAccess.currentUserEmail} canAdd={canAddRejectStorage} canRelease={canEditRejectStorage} storageViewMode={arklineRejectViewMode} />
+          <ArklineRejectionStoragePanel userEmail={storageAccess.currentUserEmail} userProfilesByEmail={userProfilesByEmail} canAdd={canAddRejectStorage} canRelease={canEditRejectStorage} storageViewMode={arklineRejectViewMode} />
         ) : (
           <>
         {isTemporaryAreaMode ? (
@@ -7049,6 +7050,13 @@ export default function StorageOverviewPage() {
                   <path d="M21 12a9 9 0 0 1-15.4 6.4L3 16" />
                   <path d="M3 21v-5h5" />
                 </svg>
+              </button>
+            </div>
+          ) : null}
+          {visibleListMode === 'reject-storage' && rejectStorageSource === 'regular' ? (
+            <div style={styles.rejectToolbarActionField}>
+              <button type="button" className={rejectReleaseStyles.historyButton} onClick={() => setRejectHistoryOpen(true)} title="Release History" aria-label="Release History">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l3 2" /></svg>
               </button>
             </div>
           ) : null}
@@ -7952,16 +7960,7 @@ export default function StorageOverviewPage() {
           </div>
         ) : null}
 
-        {visibleListMode === 'reject-storage' && rejectStorageSource === 'regular' && rejectOutbounds.length > 0 ? (
-          <section className={rejectReleaseStyles.log} aria-label="Regular reject release history">
-            <h3>Release History</h3>
-            <div className={rejectReleaseStyles.logScroll}>
-              <table><thead><tr><th>Date</th><th>Koli</th><th>Item</th><th>Qty</th><th>Reason</th><th>Destination</th><th>By</th></tr></thead>
-                <tbody>{rejectOutbounds.slice(0, 100).map((row) => { const item = regularReleaseItems.find((entry) => String(entry.id) === String(row.regular_reject_id)); return <tr key={row.id}><td>{formatDateTime(row.released_at)}</td><td>{item?.koli || '-'}</td><td>{item?.name || '-'} / {item?.size || '-'}</td><td>{row.qty}</td><td>{row.reason}</td><td>{row.destination || '-'}</td><td>{getDisplayNameByEmail(row.released_by)}</td></tr> })}</tbody>
-              </table>
-            </div>
-          </section>
-        ) : null}
+        {rejectHistoryOpen && visibleListMode === 'reject-storage' && rejectStorageSource === 'regular' ? <RejectStorageReleaseHistory rows={rejectOutbounds} items={regularReleaseItems} onClose={() => setRejectHistoryOpen(false)} getReleasedBy={getDisplayNameByEmail} /> : null}
 
         {rejectReleaseEntryId && visibleListMode === 'reject-storage' && rejectStorageSource === 'regular' ? (
           <RejectStorageRelease sourceType="REGULAR" items={regularReleaseItems} outbounds={rejectOutbounds} initialItemId={rejectReleaseEntryId === 'all' ? '' : rejectReleaseEntryId} onSaved={refreshRejectOutbounds} onClose={() => setRejectReleaseEntryId(null)} />

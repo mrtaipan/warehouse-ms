@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  canRegisterUntrackedShelving,
   getEligibleRejectSources,
   getJakartaDayRange,
+  getRejectStorageGroupKey,
   groupShelvingRejectSources,
   formatRejectStorageSource,
   requiresRejectSourceChoice,
@@ -36,6 +36,16 @@ test('reject source column shows the saved shelving location, not current stock'
   assert.equal(formatRejectStorageSource('PACKING_REJECT', 'SHELVING', null, 'Shelving stock not registered; no stock deducted'), 'Shelving (Unregistered)')
 })
 
+test('reject groups keep registered and unregistered shelves and locations separate', () => {
+  const base = { sourceType: 'PACKING_REJECT', grade: 'C', reasonId: 'reason', inventorySource: 'SHELVING' }
+  const registered = { ...base, stockAppliedAt: '2026-12-15T00:00:00Z', sourceLocationLabel: 'SHELVING / A8 / 6 / F' }
+  const unregistered = { ...base, stockAppliedAt: null, sourceLocationLabel: 'Shelving stock not registered; no stock deducted' }
+  const otherShelf = { ...registered, sourceLocationLabel: 'SHELVING / A8 / 6 / E' }
+  assert.notEqual(getRejectStorageGroupKey(registered), getRejectStorageGroupKey(unregistered))
+  assert.notEqual(getRejectStorageGroupKey(registered), getRejectStorageGroupKey(otherShelf))
+  assert.equal(getRejectStorageGroupKey(registered), getRejectStorageGroupKey({ ...registered, stockAppliedAt: '2026-12-16T00:00:00Z' }))
+})
+
 test('duplicate rows in the same dedicated shelf choose a row with enough stock', () => {
   const sources = [
     { id: '1', qty: 1, label: 'A8.6.A' },
@@ -62,12 +72,9 @@ test('a stale choice falls back only when one eligible source remains', () => {
   assert.equal(resolveRejectSource(sources, 'SHELVING', '1')?.id, '2')
 })
 
-test('unregistered shelving is allowed only when no matching stock row exists', () => {
-  assert.equal(canRegisterUntrackedShelving('SHELVING', [], false, ''), true)
-  assert.equal(canRegisterUntrackedShelving('SHELVING', [{ id: '1', qty: 0 }], false, ''), false)
-  assert.equal(canRegisterUntrackedShelving('SHELVING', [], true, ''), false)
-  assert.equal(canRegisterUntrackedShelving('SHELVING', [], false, 'Lookup failed'), false)
-  assert.equal(canRegisterUntrackedShelving('PALLET_RESTOCK', [], false, ''), false)
+test('no eligible shelving stock means no source can be resolved', () => {
+  assert.equal(resolveRejectSource(getEligibleRejectSources([], 1), 'SHELVING', ''), null)
+  assert.equal(resolveRejectSource(getEligibleRejectSources([{ id: '1', qty: 0 }], 1), 'SHELVING', ''), null)
 })
 
 test('Restock For uses the selected WIB calendar day', () => {

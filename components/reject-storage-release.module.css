@@ -39,6 +39,16 @@
 .log table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .log th, .log td { border-bottom: 1px solid #e2e8f0; padding: 10px 12px; text-align: left; vertical-align: middle; }
 .log th { color: #475569; background: #f8fafc; position: sticky; top: 0; }
+.historyButton { display: inline-flex; width: 44px; height: 44px; align-items: center; justify-content: center; padding: 0; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; color: #111827; cursor: pointer; }
+.historyButton svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
+.historyButton:hover { background: #f8fafc; }
+.historyDialog { width: min(100%, 1080px); }
+.historyTable { width: 100%; border-collapse: collapse; font-size: 14px; }
+.historyTable th, .historyTable td { border-bottom: 1px solid #e2e8f0; padding: 10px 12px; text-align: left; vertical-align: middle; }
+.historyTable th { position: sticky; top: 0; background: #f8fafc; color: #475569; }
+.emptyHistory { padding: 24px 0; color: #64748b; }
+.historyDialog footer { display: flex; justify-content: flex-end; margin-top: 16px; padding-top: 16px; border-top: 1px solid #e2e8f0; }
+.historyDialog footer button { min-height: 40px; padding: 0 16px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #111827; font: inherit; font-weight: 600; cursor: pointer; }
 .sourceHeading { display: grid; justify-items: start; gap: 4px; margin: 12px 0 8px; }
 .headingTitleRow { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .viewToggle { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid #dbe2ea; border-radius: 8px; background: #f1f5f9; }

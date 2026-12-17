@@ -44,8 +44,16 @@ export function formatRejectStorageSource(value, inventorySource, stockAppliedAt
   return 'QC Reject'
 }
 
-export function canRegisterUntrackedShelving(inventorySource, options, isLoading, error) {
-  return inventorySource === 'SHELVING' && options.length === 0 && !isLoading && !error
+export function getRejectStorageGroupKey(line) {
+  const normalize = (value) => String(value || '').trim().toUpperCase()
+  return JSON.stringify([
+    normalize(line.sourceType || 'QC_REJECT'),
+    normalize(line.grade),
+    normalize(line.reasonId || line.reasonName),
+    normalize(line.inventorySource),
+    Boolean(line.stockAppliedAt),
+    normalize(line.sourceLocationLabel),
+  ])
 }
 
 export function getJakartaDayRange(date) {

@@ -4,7 +4,6 @@ export const DELIVERY_PERMISSION_ITEMS = [
   ['summary.metrics', 'Scan Metrics & Progress'],
   ['summary.matrix', 'Shortage & Delivery Matrix'],
   ['summary.courier', 'Courier Composition'],
-  ['summary.order_chart', 'Order Chart'],
   ['orders', 'Delivery Order'],
   ['scanner', 'Barcode Scanner'],
   ['resolution', 'Resolution Center'],
@@ -23,5 +22,8 @@ export function getDeliveryAccessCodes(permissions = [], isAdmin = false) {
 
 export function getDeliveryAccess(permissions = [], isAdmin = false) {
   const codes = new Set(getDeliveryAccessCodes(permissions, isAdmin))
-  return Object.fromEntries(DELIVERY_PERMISSION_ITEMS.map(({ key, code }) => [key, codes.has(code)]))
+  return {
+    ...Object.fromEntries(DELIVERY_PERMISSION_ITEMS.map(({ key, code }) => [key, codes.has(code)])),
+    'summary.order_chart': isAdmin,
+  }
 }

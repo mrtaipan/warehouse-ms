@@ -4,12 +4,8 @@ import { useState } from 'react'
 
 import ArklineFinancialManagementPage from '../arkline/financial-management/page'
 import MobGroupPaymentClient from '../payments/mob-group-payment-client'
+import { getDefaultPaymentTarget, isHeadquarterGroup } from './payment-routing.mjs'
 import styles from './myarklife.module.css'
-
-function isHeadquarterGroup(value = '') {
-  const normalized = String(value || '').trim().toUpperCase()
-  return normalized === 'HQ' || normalized.includes('HEAD')
-}
 
 export default function MyArklifeMobPaymentClient({ profile }) {
   const [open, setOpen] = useState(false)
@@ -18,7 +14,7 @@ export default function MyArklifeMobPaymentClient({ profile }) {
   const hqUser = isHeadquarterGroup(profile?.group)
 
   function openPaymentModal() {
-    setPaymentTarget(hqUser ? null : 'MOB')
+    setPaymentTarget(getDefaultPaymentTarget(profile?.group))
     setOpen(true)
   }
 

@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { ClipboardCheck, Eye, Trash2 } from 'lucide-react'
 import { createClient } from '@/utils/supabase/browser'
-import { canRegisterUntrackedShelving, formatRejectStorageSource, getEligibleRejectSources, getJakartaDayRange, groupShelvingRejectSources, requiresRejectSourceChoice, resolveRejectSource } from '@/utils/arkline-reject-registration.mjs'
+import { formatRejectStorageSource, getEligibleRejectSources, getJakartaDayRange, getRejectStorageGroupKey, groupShelvingRejectSources, requiresRejectSourceChoice, resolveRejectSource } from '@/utils/arkline-reject-registration.mjs'
 import styles from './retur-report.module.css'
 
 function todayValue() {
@@ -261,14 +261,6 @@ function getStorageSizeKey(line) {
   return String(line.size || 'No size').trim().toUpperCase()
 }
 
-function getStorageRejectLineKey(line) {
-  return [
-    String(line.sourceType || 'QC_REJECT').trim().toUpperCase(),
-    String(line.grade || '').trim().toUpperCase(),
-    String(line.reasonId || line.reasonName || '').trim().toUpperCase(),
-  ].join('|||')
-}
-
 function buildStorageProductGroups(lines = []) {
   const productMap = new Map()
 
@@ -291,7 +283,7 @@ function buildStorageProductGroups(lines = []) {
       details: new Map(),
       searchTextParts: [],
     }
-    const detailKey = getStorageRejectLineKey(line)
+    const detailKey = getRejectStorageGroupKey(line)
     const currentDetail = currentSize.details.get(detailKey) || {
       ...line,
       rowKey: detailKey,
@@ -918,12 +910,6 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
     [registrationDraft.qty, registrationSourceOptions]
   )
   const registrationNeedsSourceChoice = requiresRejectSourceChoice(eligibleRegistrationSources, registrationDraft.inventorySource)
-  const canUseUntrackedShelving = canRegisterUntrackedShelving(
-    registrationDraft.inventorySource,
-    registrationSourceOptions,
-    registrationSourcesLoading,
-    registrationSourcesError
-  )
   const selectedRegistrationReason = useMemo(
     () =>
       rejectReasons.find((reason) => String(reason.id) === String(registrationDraft.rejectReasonId)) ||
@@ -936,7 +922,7 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
     const sku = selectedRegistrationProduct?.skuInduk
     const size = registrationDraft.size
     const source = registrationDraft.inventorySource
-    if (!registrationModalOpen || !sku || !size || !source) {
+    if (!registrationModalOpen || !sku || !size || !source || source === 'OTHER') {
       setRegistrationSourceOptions([])
       setRegistrationSourcesError('')
       setRegistrationSourcesLoading(false)
@@ -1422,8 +1408,11 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
     }
 
     const selectedSource = resolveRejectSource(eligibleRegistrationSources, registrationDraft.inventorySource, registrationDraft.sourceId)
-    if ((!selectedSource && !canUseUntrackedShelving) || registrationSourcesLoading || (selectedSource && qty > selectedSource.qty)) {
-      setError(registrationNeedsSourceChoice ? 'Choose the matching reject source.' : 'No matching source has enough available quantity.')
+    const isOtherSource = registrationDraft.inventorySource === 'OTHER'
+    if ((!isOtherSource && !selectedSource) || registrationSourcesLoading || (selectedSource && qty > selectedSource.qty)) {
+      setError(registrationDraft.inventorySource === 'SHELVING' && !eligibleRegistrationSources.length
+        ? 'Register the matching SKU and size in Shelving first, with enough available stock.'
+        : registrationNeedsSourceChoice ? 'Choose the matching reject source.' : 'No matching source has enough available quantity.')
       return
     }
 
@@ -1442,7 +1431,7 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
       p_created_by: userEmail || '',
       p_inventory_source: registrationDraft.inventorySource,
       p_source_warehouse_storage_id: registrationDraft.inventorySource === 'SHELVING' && selectedSource ? Number(selectedSource.id) : null,
-      p_source_restock_request_id: registrationDraft.inventorySource === 'PALLET_RESTOCK' ? selectedSource.id : null,
+      p_source_restock_request_id: registrationDraft.inventorySource === 'PALLET_RESTOCK' && selectedSource ? selectedSource.id : null,
     })
 
     if (saveError) {
@@ -2516,6 +2505,7 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
                   {[
                     ['SHELVING', 'Shelving'],
                     ['PALLET_RESTOCK', 'Restock Pallet'],
+                    ['OTHER', 'Other'],
                   ].map(([value, label]) => (
                     <button
                       key={value}
@@ -2529,7 +2519,7 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
                   ))}
                 </div>
               </div>
-              {registrationDraft.inventorySource && registrationNeedsSourceChoice ? (
+              {registrationDraft.inventorySource && registrationDraft.inventorySource !== 'OTHER' && registrationNeedsSourceChoice ? (
                 <div className={`${styles.field} ${styles.fieldFull}`}>
                   <label htmlFor="registration-source-location">{registrationDraft.inventorySource === 'SHELVING' ? 'Shelving Location' : 'Restock For'}</label>
                   <select
@@ -2546,15 +2536,19 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
                   </select>
                 </div>
               ) : null}
-              {registrationDraft.inventorySource && selectedRegistrationProduct && registrationDraft.size && (registrationSourcesError || registrationSourcesLoading || !eligibleRegistrationSources.length) ? (
+              {registrationDraft.inventorySource === 'OTHER' ? (
+                <div className={`${styles.field} ${styles.fieldFull}`} aria-live="polite">
+                  <span className={styles.registrationSourceHint}>Register directly to Reject Storage without deducting stock from Shelving or Restock Pallet.</span>
+                </div>
+              ) : null}
+              {registrationDraft.inventorySource && registrationDraft.inventorySource !== 'OTHER' && selectedRegistrationProduct && registrationDraft.size && (registrationSourcesError || registrationSourcesLoading || !eligibleRegistrationSources.length) ? (
                 <div className={`${styles.field} ${styles.fieldFull}`} aria-live="polite">
                   {registrationSourcesError ? <span className={styles.registrationSourceError}>{registrationSourcesError}</span> : null}
                   {!registrationSourcesError && registrationSourcesLoading ? <span className={styles.registrationSourceHint}>Checking available source...</span> : null}
-                  {canUseUntrackedShelving ? (
-                    <span className={styles.registrationSourceHint}>Shelving stock is not registered yet. This reject can be saved without deducting stock; reconcile the shelving record separately.</span>
-                  ) : null}
-                  {!registrationSourcesError && !registrationSourcesLoading && !eligibleRegistrationSources.length && !canUseUntrackedShelving ? (
-                    <span className={styles.registrationSourceError}>No matching {registrationDraft.inventorySource === 'SHELVING' ? 'shelving stock' : 'pallet restock completed on this Storage Date'} has enough quantity.</span>
+                  {!registrationSourcesError && !registrationSourcesLoading && !eligibleRegistrationSources.length ? (
+                    <span className={styles.registrationSourceError}>{registrationDraft.inventorySource === 'SHELVING'
+                      ? 'Register the matching SKU and size in Shelving first, or check that it has enough available stock.'
+                      : 'No matching pallet restock completed on this Storage Date has enough quantity.'}</span>
                   ) : null}
                 </div>
               ) : null}

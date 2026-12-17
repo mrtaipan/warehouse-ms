@@ -13,6 +13,7 @@ import { nextAvailableVariantCode } from '@/utils/inbound-variant-codes.mjs'
 import { buildSampleQcRows, groupSampleQcByCategory } from '@/utils/inbound-sample-qc-report.mjs'
 import { createInboundReportPdf } from '@/utils/inbound-report-pdf.mjs'
 import { loadInboundReturnSummary } from '@/utils/inbound-report-returns.mjs'
+import { loadPackingTargetDate } from '@/utils/inbound-report-packing-target.mjs'
 
 const supabase = createClient()
 const PRODUCT_PHOTOS_BUCKET = 'product-photos'
@@ -4861,10 +4862,12 @@ export default function UnloadPage() {
           `${a.brandName} ${a.categoryName}`.localeCompare(`${b.brandName} ${b.categoryName}`)
         )
       const returnSummary = await loadInboundReturnSummary(supabase, selectedInbound.id)
+      const packingTargetDate = await loadPackingTargetDate(supabase, selectedInbound.grn_number)
       const { doc, filename } = await createInboundReportPdf({
         grnNumber: selectedInbound.grn_number,
         supplierName: selectedInbound.suppliers?.supplier_name || '-',
         itemName: selectedInbound.item_name || '-',
+        packingTargetDate,
         sjQty: selectedInbound.total_claimed_qty,
         intakeQty: totalInboundQty,
         ...returnSummary,

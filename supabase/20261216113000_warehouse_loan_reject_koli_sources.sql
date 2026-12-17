@@ -108,9 +108,9 @@ begin
     select 1
     from public.dir_user_profiles profile
     where profile.authenticated_id = (select auth.uid())
-      and profile.role = 'qc_inspector'
+      and profile.role in ('qc_coordinator', 'admin')
   ) then
-    raise exception 'Authorized Issue only by QC Inspector';
+    raise exception 'Authorized Issue only by QC Coordinator';
   end if;
   if p_qty is null or p_qty <= 0 then raise exception 'Qty must be positive'; end if;
   if p_source_ids is null or cardinality(p_source_ids) = 0 then
