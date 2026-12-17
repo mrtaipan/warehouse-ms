@@ -70,7 +70,7 @@
 .countActions span{margin-right:auto;font-size:12px;color:#546376;font-variant-numeric:tabular-nums}
 .addItem{background:#f5f7f8;padding:12px;margin-bottom:12px;border:1px solid #dce2e8;border-radius:5px}
 .addItem label{display:block;font-size:12px;font-weight:700;margin-bottom:8px}
-.addFields{display:grid;grid-template-columns:minmax(180px,1fr) 100px auto;gap:8px;align-items:start}
+.addFields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;gap:8px;align-items:start}
 .productSearch{position:relative}
 .suggestions{position:absolute;top:100%;left:0;right:0;z-index:5;background:#fff;border:1px solid #cbd5df;box-shadow:0 8px 16px #1823361a;max-height:240px;overflow-y:auto}
 .suggestions button{display:block;width:100%;padding:8px 10px;text-align:left;border:0;border-bottom:1px solid #edf0f3;background:#fff;cursor:pointer}
@@ -159,9 +159,16 @@
   .sessionModal .countActions{position:sticky;bottom:0;z-index:3;background:#fff;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:8px;margin:16px -16px 0;padding:12px 16px max(12px,env(safe-area-inset-bottom));box-shadow:0 -4px 16px #1118270a}
   .countActions span{grid-column:1/-1;margin:0;font-size:12px}
   .countActions button{width:100%;padding:0 8px;font-size:13px;white-space:normal}
-  .sessionModal .addFields{grid-template-columns:minmax(0,1fr) 90px}
+  .sessionModal .addFields{grid-template-columns:repeat(2,minmax(0,1fr))}
   .sessionModal .addFields .primaryButton{grid-column:1/-1}
 }
 @media(max-width:1050px){.workGrid{grid-template-columns:minmax(0,1fr)}.locationList{max-height:200px}.reportFilters{grid-template-columns:repeat(3,minmax(0,1fr))}.reportActions{justify-content:flex-end}}
-@media(max-width:650px){.titleRow,.sessionHeading{align-items:flex-start;flex-direction:column}.titleActions{width:100%}.workGrid{gap:12px}.locationPane{padding:12px}.reportFilters{grid-template-columns:repeat(2,minmax(0,1fr))}.reportActions{grid-column:1/-1}.addFields{grid-template-columns:minmax(0,1fr) 90px}.addFields .primaryButton{grid-column:1/-1}.countActions{justify-content:flex-start}.countActions span{width:100%}}
+@media(max-width:650px){.titleRow,.sessionHeading{align-items:flex-start;flex-direction:column}.titleActions{width:100%}.workGrid{gap:12px}.locationPane{padding:12px}.reportFilters{grid-template-columns:repeat(2,minmax(0,1fr))}.reportActions{grid-column:1/-1}.addFields{grid-template-columns:repeat(2,minmax(0,1fr))}.addFields .primaryButton{grid-column:1/-1}.countActions{justify-content:flex-start}.countActions span{width:100%}}
 @media(max-width:400px){.titleRow h2{font-size:21px}.sessionActions{width:100%}.sessionActions button{flex:1}}
+
+@media(max-width:700px){
+  .modal .createResults,.sessionModal .suggestions{position:static;max-height:min(32dvh,240px);overflow-y:auto;overscroll-behavior:contain}
+  .sessionModal .addFields{grid-template-columns:minmax(0,1fr)}
+  .sessionModal .addFields .primaryButton{grid-column:auto}
+  .createResults button,.suggestions button{min-height:44px;touch-action:manipulation}
+}

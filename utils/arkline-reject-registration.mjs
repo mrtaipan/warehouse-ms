@@ -34,12 +34,13 @@ export function formatRejectStorageSource(value, inventorySource, stockAppliedAt
   if (normalized === 'LOAN_RE_QC') return 'Peminjaman Re-QC'
   if (normalized === 'PACKING_REJECT') {
     if (inventorySource === 'SHELVING') {
-      if (!stockAppliedAt) return 'Shelving (Unregistered)'
+      if (!stockAppliedAt) return 'Packing Reject (Unregistered)'
       const location = String(sourceLocationLabel || '').replace(/^SHELVING\s*\/\s*/i, '').trim()
-      return location ? `Shelving (${location.split('/').map((part) => part.trim()).filter(Boolean).join('/')})` : 'Shelving'
+      return location ? `Packing Reject (Shelving: ${location.split('/').map((part) => part.trim()).filter(Boolean).join('/')})` : 'Packing Reject (Shelving)'
     }
-    if (inventorySource === 'PALLET_RESTOCK') return 'Pallet Restock Reject'
-    return 'Packing Reject'
+    if (inventorySource === 'PALLET_RESTOCK') return 'Packing Reject (Restock Pallet)'
+    if (inventorySource === 'OTHER') return 'Packing Reject (Other)'
+    return 'Packing Reject (Unregistered)'
   }
   return 'QC Reject'
 }

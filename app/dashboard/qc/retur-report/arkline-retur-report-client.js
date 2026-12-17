@@ -2012,7 +2012,7 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
 
       {storageOnly ? (
       <section className={`${styles.card} ${styles.subPageCard}`.trim()}>
-        <div className={styles.storageToolbar}>
+        <div className={`${styles.storageToolbar} ${styles.rejectStorageFields} ${styles.rejectStorageToolbar}`}>
           <div className={`${styles.field} ${styles.storageSearchField}`.trim()}>
             <label htmlFor="storage-search">Search storage, product, PO, or reject reason</label>
             <input
@@ -2395,7 +2395,7 @@ export default function ArklineReturReportClient({ eligibleRows, batches, storag
 
       {registrationModalOpen ? createPortal(
         <div className={styles.overlay} role="presentation">
-          <div className={styles.modal} role="dialog" aria-modal="true" aria-labelledby="item-registration-title">
+          <div className={`${styles.modal} ${storageOnly ? styles.rejectStorageFields : ''}`} role="dialog" aria-modal="true" aria-labelledby="item-registration-title">
             <div className={styles.modalHeader}>
               <div>
                 <h2 id="item-registration-title">Item Registration</h2>

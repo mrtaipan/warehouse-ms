@@ -8,6 +8,7 @@
 .sourceGrid label:first-child, .sourceGrid label:last-child { max-width: 260px; }
 .sourceGrid label, .detailGrid label { display: flex; flex-direction: column; gap: 8px; min-width: 0; font-size: 14px; font-weight: 600; }
 .sourceGrid select, .detailGrid input, .detailGrid textarea { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #111827; font: inherit; font-weight: 400; }
+.dialog input:not([type='checkbox']):not([type='radio']), .dialog select { box-sizing: border-box; height: 35px; min-height: 35px; padding-top: 0; padding-bottom: 0; }
 .sourceGrid select:disabled, .detailGrid input:disabled { background: #f8fafc; color: #64748b; }
 .detailGrid textarea { resize: vertical; }
 .dialog :is(input, select, textarea, button, summary):focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
@@ -20,7 +21,6 @@
 .qtyControl { display: flex; gap: 8px; }
 .qtyControl input { min-width: 0; }
 .qtyControl button { flex: 0 0 60px; min-height: 44px; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; color: #111827; font: inherit; font-weight: 600; cursor: pointer; }
-.optional { color: #64748b; font-weight: 400; }
 .history { margin-top: 20px; padding-top: 16px; border-top: 1px solid #e2e8f0; font-size: 13px; }
 .history summary { color: #475569; font-weight: 600; cursor: pointer; }
 .history p { margin: 8px 0 0; color: #475569; }

@@ -948,6 +948,30 @@
   margin-top: 18px;
 }
 
+.rejectStorageFields input:not([type='checkbox']):not([type='radio']):not([type='file']),
+.rejectStorageFields select {
+  box-sizing: border-box;
+  height: 35px !important;
+  min-height: 35px !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+
+.rejectStorageToolbar button {
+  box-sizing: border-box;
+  height: 35px !important;
+  min-height: 35px !important;
+}
+
+.rejectStorageToolbar button:not(.secondaryButton) {
+  position: relative;
+}
+
+.rejectStorageToolbar button:not(.secondaryButton) {
+  width: 35px !important;
+  flex: 0 0 35px;
+}
+
 .subPageCard .storageToolbar {
   margin-top: 0;
 }

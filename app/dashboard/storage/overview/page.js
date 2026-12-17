@@ -1829,7 +1829,7 @@ export default function StorageOverviewPage() {
       )
     )
   }, [canEditRejectStorage, storageAccess.currentUserEmail, storageAccess.currentUserId, storageAccess.isAdmin])
-  const rejectToolbarButtonCount = (canAddRejectStorage ? 1 : 0) + (canEditRejectStorage ? 2 : 0) + 2
+  const rejectToolbarButtonCount = (canAddRejectStorage ? 1 : 0) + (canEditRejectStorage ? 2 : 0) + 3
   const temporaryAreaBadgeCounts = useMemo(() => temporarySalesRows.reduce((counts, row) => {
     if (Number(row.qty_in_area || 0) <= 0) return counts
     const areaType = normalizeFilterValue(row.area_type || 'SALES')
@@ -6781,6 +6781,7 @@ export default function StorageOverviewPage() {
           </div>
         ) : (
         <div
+          className={visibleListMode === 'reject-storage' ? `${arklineReportStyles.rejectStorageFields} ${arklineReportStyles.rejectStorageToolbar}` : undefined}
           style={{
             ...styles.searchToolbar,
             ...(visibleListMode === 'movement-history' ? styles.movementHistorySearchToolbar : {}),
@@ -6793,11 +6794,11 @@ export default function StorageOverviewPage() {
                 : styles.stockSearchToolbar
               : {}),
             ...(visibleListMode === 'reject-storage'
-              ? { gridTemplateColumns: `minmax(320px, 1fr) repeat(${rejectToolbarButtonCount}, 44px)` }
+              ? { gridTemplateColumns: `minmax(0, 1fr) repeat(${rejectToolbarButtonCount}, 35px)`, gap: '8px' }
               : {}),
             ...(isCompactLayout
               ? visibleListMode === 'reject-storage'
-                ? { gridTemplateColumns: `minmax(0, 1fr) repeat(${rejectToolbarButtonCount}, 44px)` }
+                ? { gridTemplateColumns: `minmax(0, 1fr) repeat(${rejectToolbarButtonCount}, 35px)` }
                 : ['queue', 'putaway-queue'].includes(visibleListMode)
                   ? styles.queueAreaSearchToolbarCompact
                 : visibleListMode === 'stock'
@@ -7012,7 +7013,7 @@ export default function StorageOverviewPage() {
               <button
                 type="button"
                 onClick={handleSelectedRejectPost}
-                style={canPostSelectedRejectKoli && !savingReject ? styles.iconAddButton : { ...styles.iconAddButton, ...styles.iconToolbarButtonDisabled }}
+                style={canPostSelectedRejectKoli && !savingReject ? styles.iconResetButton : styles.iconResetButtonDisabled}
                 title="Post Selected Reject Koli"
                 aria-label="Post Selected Reject Koli"
                 disabled={!canPostSelectedRejectKoli || savingReject}
@@ -7020,6 +7021,7 @@ export default function StorageOverviewPage() {
                 <svg viewBox="0 0 24 24" style={styles.resetIcon} aria-hidden="true">
                   <path d="M20 6 9 17l-5-5" />
                 </svg>
+                {selectedRejectKoliGroups.length > 0 ? <span style={styles.actionBadge}>{selectedRejectKoliGroups.length}</span> : null}
               </button>
             </div>
           ) : null}
@@ -7038,6 +7040,7 @@ export default function StorageOverviewPage() {
                   <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
                   <path d="M6 14h12v8H6z" />
                 </svg>
+                {selectedRejectKoliGroups.length > 0 ? <span style={styles.actionBadge}>{selectedRejectKoliGroups.length}</span> : null}
               </button>
             </div>
           ) : null}
@@ -8116,7 +8119,7 @@ export default function StorageOverviewPage() {
 
       {isRejectModalOpen ? (
         <div style={styles.modalOverlay}>
-          <div style={styles.modalCardWide}>
+          <div style={styles.modalCardWide} className={arklineReportStyles.rejectStorageFields}>
             <div style={styles.modalHeader}>
               <div style={styles.modalTitleGroup}>
                 <p style={styles.modalEyebrow}>Warehouse</p>
@@ -11103,14 +11106,14 @@ const styles = {
     display: 'flex',
     alignItems: 'flex-end',
     justifyContent: 'flex-end',
-    minHeight: '44px',
+    minHeight: '35px',
     minWidth: 0,
   },
   rejectToolbarIconField: {
     display: 'flex',
     alignItems: 'flex-end',
     justifyContent: 'flex-end',
-    minHeight: '44px',
+    minHeight: '35px',
     minWidth: 0,
   },
   toolbarGroupField: {

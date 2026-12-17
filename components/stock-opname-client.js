@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Download, Plus, Printer, RotateCcw, Trash2, X } from 'lucide-react'
 import { createClient } from '@/utils/supabase/browser'
@@ -94,6 +94,8 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
   const [products, setProducts] = useState([])
   const [selectedProduct, setSelectedProduct] = useState(null)
   const [showAddProductOptions, setShowAddProductOptions] = useState(false)
+  const addProductFieldRef = useRef(null)
+  const createProductFieldRef = useRef(null)
   const [countProductSku, setCountProductSku] = useState('')
   const [sessionProducts, setSessionProducts] = useState([])
   const [sessionProductsLoading, setSessionProductsLoading] = useState(false)
@@ -244,19 +246,34 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
   }, [showSession, selectedId, notice])
 
   useEffect(() => {
-    const meta = sessionMeta[selectedId]
-    const allowedSkus = meta?.selection_mode === 'PRODUCT' ? (meta.selected_skus || [meta.selected_sku]).filter(Boolean) : null
-    if (!showAdd || !showAddProductOptions) { setProducts([]); return }
+    if (!showAddProductOptions && !showCreateProductOptions) return undefined
+    const handleOutside = (event) => {
+      if (showAddProductOptions && !addProductFieldRef.current?.contains(event.target)) setShowAddProductOptions(false)
+      if (showCreateProductOptions && !createProductFieldRef.current?.contains(event.target)) setShowCreateProductOptions(false)
+    }
+    document.addEventListener('pointerdown', handleOutside)
+    return () => document.removeEventListener('pointerdown', handleOutside)
+  }, [showAddProductOptions, showCreateProductOptions])
+
+  useEffect(() => {
+    if (!showAdd || !showAddProductOptions) { setProducts([]); return undefined }
     let cancelled = false
     const timeout = setTimeout(async () => {
-      let query = supabase.from('arkline_dir_products').select('sku_induk,nama_produk').eq('is_active', true)
-      if (allowedSkus) query = query.in('sku_induk', allowedSkus)
-      if (newSku.trim()) query = query.ilike('sku_induk', `%${newSku.trim().replaceAll('%', '')}%`)
-      const { data } = await query.order('sku_induk').limit(20)
-      if (!cancelled) setProducts(data || [])
-    }, newSku.trim() ? 250 : 0)
+      const term = newSku.trim().replaceAll('%', '').replaceAll('_', '')
+      if (!term) { setProducts([]); return }
+      const base = () => supabase.from('arkline_dir_products').select('sku_induk,nama_produk').eq('is_active', true)
+      const results = await Promise.all([
+        base().ilike('sku_induk', `%${term}%`).order('sku_induk').limit(30),
+        base().ilike('nama_produk', `%${term}%`).order('nama_produk').limit(30),
+      ])
+      if (cancelled) return
+      const loadError = results.find((result) => result.error)?.error
+      if (loadError) { setProducts([]); setError(errorMessage(loadError)); return }
+      const unique = new Map(results.flatMap((result) => result.data || []).map((row) => [row.sku_induk, row]))
+      setProducts([...unique.values()])
+    }, 250)
     return () => { cancelled = true; clearTimeout(timeout) }
-  }, [showAdd, showAddProductOptions, newSku, sessionMeta, selectedId])
+  }, [showAdd, showAddProductOptions, newSku])
 
   useEffect(() => {
     if (!showCreate || sessionMode !== 'PRODUCT' || !showCreateProductOptions) {
@@ -353,7 +370,9 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
 
   function toggleAddItem() {
     if (dirty && !window.confirm('Discard unsaved counts before adding an item?')) return
-    if (!showAdd && selectedSessionMeta?.selection_mode === 'PRODUCT') setNewSku((selectedSessionMeta.selected_skus || [selectedSessionMeta.selected_sku]).length === 1 ? (selectedSessionMeta.selected_skus?.[0] || selectedSessionMeta.selected_sku || '') : '')
+    setNewSku('')
+    setNewSize('')
+    setSelectedProduct(null)
     setShowAdd((value) => !value)
     setShowAddProductOptions(false)
   }
@@ -414,9 +433,7 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
   }
 
   async function addItem() {
-    const productSku = selectedSessionMeta?.selection_mode === 'PRODUCT' && (selectedSessionMeta.selected_skus || [selectedSessionMeta.selected_sku]).length === 1
-      ? (selectedSessionMeta.selected_skus?.[0] || selectedSessionMeta.selected_sku)
-      : selectedProduct?.sku_induk
+    const productSku = selectedProduct?.sku_induk
     if (!productSku || !newSize) { setError('Choose a product and size.'); return }
     await runAction(async () => {
       const { error: actionError } = await supabase.rpc('stock_opname_add_item', {
@@ -572,11 +589,11 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
               </div>
               {showAdd && editable ? <div className={styles.addItem}>
                 <label>Found item not listed in WMS</label>
-                <div className={styles.addFields}><div className={styles.productSearch} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setShowAddProductOptions(false) }}>
-                  <input className={styles.input} value={newSku} autoComplete="off" readOnly={selectedSessionMeta?.selection_mode === 'PRODUCT' && (selectedSessionMeta.selected_skus || [selectedSessionMeta.selected_sku]).length === 1} onFocus={() => setShowAddProductOptions(true)} onClick={() => setShowAddProductOptions(true)} onKeyDown={(event) => { if (event.key === 'Escape' && showAddProductOptions) { event.stopPropagation(); setShowAddProductOptions(false) } }} onChange={(event) => { setNewSku(event.target.value); setSelectedProduct(null); setShowAddProductOptions(true) }} placeholder="Search Arkline SKU" aria-label="Arkline SKU" />
-                  {showAddProductOptions && (!selectedSessionMeta || selectedSessionMeta.selection_mode !== 'PRODUCT' || (selectedSessionMeta.selected_skus || [selectedSessionMeta.selected_sku]).length > 1) && products.length ? <div className={styles.suggestions}>{products.map((product) => <button type="button" key={product.sku_induk} onClick={() => { setSelectedProduct(product); setNewSku(product.sku_induk); setProducts([]); setShowAddProductOptions(false) }}><strong>{product.sku_induk}</strong><span>{product.nama_produk}</span></button>)}</div> : null}
+                <div className={styles.addFields}><div ref={addProductFieldRef} className={styles.productSearch} onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setShowAddProductOptions(false) }}>
+                  <input className={styles.input} value={newSku} autoComplete="off" onClick={() => { if (!selectedProduct) setShowAddProductOptions(true) }} onKeyDown={(event) => { if (event.key === 'Escape' && showAddProductOptions) { event.stopPropagation(); setShowAddProductOptions(false) } }} onChange={(event) => { setNewSku(event.target.value); setSelectedProduct(null); setProducts([]); setShowAddProductOptions(true) }} placeholder="Search Arkline SKU or product" aria-label="Arkline SKU or product" />
+                  {showAddProductOptions && products.length ? <div className={styles.suggestions}>{products.map((product) => <button type="button" key={product.sku_induk} onMouseDown={(event) => event.preventDefault()} onClick={() => { setSelectedProduct(product); setNewSku(product.sku_induk); setProducts([]); setShowAddProductOptions(false) }}><strong>{product.sku_induk}</strong><span>{product.nama_produk}</span></button>)}</div> : null}
                 </div><select className={styles.input} value={newSize} onChange={(event) => setNewSize(event.target.value)} aria-label="Size"><option value="">Size</option>{SIZES.map((value) => <option key={value}>{value}</option>)}</select>
-                  <button type="button" className={styles.primaryButton} onClick={addItem} disabled={busy || !(selectedProduct || (selectedSessionMeta?.selection_mode === 'PRODUCT' && (selectedSessionMeta.selected_skus || [selectedSessionMeta.selected_sku]).length === 1)) || !newSize}>Add</button></div>
+                  <button type="button" className={styles.primaryButton} onClick={addItem} disabled={busy || !selectedProduct || !newSize}>Add</button></div>
               </div> : null}
               {items.length ? <div className={`${styles.tableScroll} ${styles.countTableScroll}`}><table className={`${styles.table} ${styles.countTable}`}>
                 <thead><tr><th>SKU / Product</th><th>Size</th><th className={styles.num}>WMS</th><th className={styles.num}>Adjust + / -</th><th className={styles.num}>Physical after SO</th><th>Reason if different</th></tr></thead>
@@ -618,7 +635,7 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
         {[['PRODUCT', 'Product Based'], ['LOCATION', 'Location Based']].map(([value, label]) => <button key={value} type="button" aria-pressed={sessionMode === value} onClick={() => { setSessionMode(value); setScope(value === 'PRODUCT' ? 'FULL' : 'PALLET'); setCreateLocationIds([]); setError('') }}>{label}</button>)}
       </div>
       {sessionMode === 'PRODUCT' ? <>
-        <div className={styles.createProductField} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setShowCreateProductOptions(false) }}>
+        <div ref={createProductFieldRef} className={styles.createProductField} onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setShowCreateProductOptions(false) }}>
           <label htmlFor="stock-opname-create-sku">Arkline SKU / Product</label>
           <input id="stock-opname-create-sku" className={styles.input} type="search" autoComplete="off" value={createSkuSearch}
             onFocus={() => setShowCreateProductOptions(true)}
@@ -627,7 +644,7 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
             placeholder="Search SKU or product name" />
           {showCreateProductOptions ? <div className={styles.createResults} role="listbox" aria-label="Arkline products">
             {createProductsLoading ? <span className={styles.resultEmpty}>Loading products...</span>
-              : createProducts.length ? createProducts.map((product) => <button type="button" role="option" aria-selected="false" key={product.sku_induk} onClick={() => { setCreateSelectedProducts((current) => current.some((item) => item.sku_induk === product.sku_induk) ? current : [...current, product]); setCreateSkuSearch(''); setShowCreateProductOptions(false) }}><strong>{product.sku_induk}</strong><span>{product.nama_produk}</span></button>)
+              : createProducts.length ? createProducts.map((product) => <button type="button" role="option" aria-selected="false" key={product.sku_induk} onMouseDown={(event) => event.preventDefault()} onClick={() => { setCreateSelectedProducts((current) => current.some((item) => item.sku_induk === product.sku_induk) ? current : [...current, product]); setCreateSkuSearch(''); setShowCreateProductOptions(false) }}><strong>{product.sku_induk}</strong><span>{product.nama_produk}</span></button>)
                 : <span className={styles.resultEmpty}>No matching products</span>}
           </div> : null}
         </div>
