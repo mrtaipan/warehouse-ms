@@ -2,13 +2,13 @@
 .chartCard { min-width: 0; padding: 20px; border: 1px solid #dbe4f0; border-radius: 14px; background: #fff; }
 .chartControls { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
 .metricToggle { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; border: 1px solid #dbe4f0; border-radius: 10px; background: #f8fafc; }
-.metricToggle button { min-height: 36px; padding: 7px 14px; border: 0; border-radius: 7px; background: transparent; color: #526078; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.metricToggle button { min-height: 40px; padding: 8px 14px; border: 0; border-radius: 7px; background: transparent; color: #526078; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
 .metricToggle button:hover { color: #0f172a; }
 .metricToggle button.metricActive { background: #0f172a; color: #fff; }
 .metricToggle button:focus-visible, .chartDates input:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
 .chartDates { display: flex; flex-wrap: wrap; gap: 12px; }
 .chartDates label { display: grid; gap: 5px; color: #64748b; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
-.chartDates input { min-height: 36px; padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #0f172a; font: inherit; font-size: 12px; }
+.chartDates input { min-height: 40px; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #0f172a; font: inherit; font-size: 12px; }
 .chartSummary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 22px 0 10px; }
 .chartSummary strong { color: #0f172a; font-size: 28px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1; }
 .chartSummary span { color: #64748b; font-size: 12px; }
@@ -28,9 +28,6 @@
 .previewHeading { display: flex; justify-content: space-between; align-items: end; gap: 16px; }
 .previewHeading h2, .panel h2 { margin: 0; font-size: 18px; font-weight: 800; }
 .previewHeading p, .panel > p { margin: 4px 0 0; color: #526078; font-size: 13px; line-height: 1.6; }
-.guide { color: #526078; font-size: 13px; line-height: 1.6; }
-.guide summary { cursor: pointer; color: #365c9c; font-weight: 600; }
-.guide ol { margin: 8px 0 0; padding-left: 24px; }
 .previewHeading label, .controls label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; color: #334155; }
 .previewHeading select, .controls input {
   min-height: 44px; min-width: 0; max-width: 100%; border: 1px solid #c7d0dd; border-radius: 8px;

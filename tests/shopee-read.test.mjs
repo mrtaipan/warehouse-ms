@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { orderWindow, wibDate, dateStartWib, orderView, orderTrend, stockView, stockMatrix, isReadOriginAllowed } from '../lib/shopee/read-utils.mjs'
+import { aggregateOrderTrend, orderWindow, wibDate, dateStartWib, orderView, orderTrend, stockView, stockMatrix, isReadOriginAllowed } from '../lib/shopee/read-utils.mjs'
 import { isSandbox, readOrders, readStock } from '../lib/shopee/read.js'
 
 const config = { partnerId: '123', partnerKey: 'test-key', baseUrl: 'https://openplatform.sandbox.test-stable.shopee.sg' }
@@ -61,6 +61,25 @@ test('order trend counts orders and purchased units by WIB day, including zero d
   assert.deepEqual(orderTrend(orders, '2026-12-18', '2026-12-19'), [
     { date: '2026-12-18', orders: 2, quantity: 6 },
     { date: '2026-12-19', orders: 0, quantity: 0 }
+  ])
+})
+
+test('sales trend groups daily values into months and years while preserving totals', () => {
+  const days = [
+    { date: '2025-12-31', orders: 2, quantity: 4 },
+    { date: '2026-01-01', orders: 1, quantity: 3 },
+    { date: '2026-01-02', orders: 0, quantity: 0 },
+    { date: '2026-02-01', orders: 3, quantity: 5 }
+  ]
+  assert.equal(aggregateOrderTrend(days, 'daily'), days)
+  assert.deepEqual(aggregateOrderTrend(days, 'monthly'), [
+    { date: '2025-12', orders: 2, quantity: 4 },
+    { date: '2026-01', orders: 1, quantity: 3 },
+    { date: '2026-02', orders: 3, quantity: 5 }
+  ])
+  assert.deepEqual(aggregateOrderTrend(days, 'annually'), [
+    { date: '2025', orders: 2, quantity: 4 },
+    { date: '2026', orders: 4, quantity: 8 }
   ])
 })
 
