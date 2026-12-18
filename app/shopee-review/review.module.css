@@ -1,0 +1,14 @@
+.page { min-height: 100vh; padding: 32px max(24px, calc((100vw - 1200px) / 2)); background: #f4f7fa; color: #0f172a; }
+.header { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin: 0 0 24px; }
+.header span, .loginCard > span { color: #64748b; font-size: 11px; font-weight: 700; letter-spacing: .08em; }
+.header h1, .loginCard h1 { margin: 8px 0 0; font-size: 30px; line-height: 1.2; }
+.header button { padding: 9px 16px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; color: #334155; font: inherit; font-size: 13px; cursor: pointer; }
+.loginCard { width: min(100%, 420px); margin: min(12vh, 96px) auto; padding: 32px; border: 1px solid #dbe4f0; border-radius: 14px; background: #fff; }
+.loginCard p { color: #64748b; font-size: 14px; line-height: 1.5; }
+.form { display: grid; gap: 16px; margin-top: 24px; }
+.form label { display: grid; gap: 6px; color: #334155; font-size: 13px; font-weight: 600; }
+.form input { min-height: 44px; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; color: #0f172a; font: inherit; }
+.form button { min-height: 44px; border: 0; border-radius: 8px; background: #0f172a; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+.form input:focus-visible, .form button:focus-visible, .header button:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
+.error { color: #a02b28 !important; }
+@media (max-width: 600px) { .page { padding: 20px 16px; } .header h1, .loginCard h1 { font-size: 26px; } .loginCard { padding: 24px; } }

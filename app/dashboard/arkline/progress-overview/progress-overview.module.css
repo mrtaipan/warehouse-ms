@@ -701,6 +701,8 @@
 .segmented {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 3px;
   padding: 3px;
   border-radius: 10px;
@@ -748,7 +750,8 @@
   z-index: 2;
 }
 
-.segmentButton:hover::after {
+.segmentButton:hover::after,
+.segmentButton:focus-visible::after {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
 }

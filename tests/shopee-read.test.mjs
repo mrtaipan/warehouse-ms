@@ -1,0 +1,150 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { orderWindow, wibDate, dateStartWib, orderView, orderTrend, stockView, stockMatrix, isReadOriginAllowed } from '../lib/shopee/read-utils.mjs'
+import { isSandbox, readOrders, readStock } from '../lib/shopee/read.js'
+
+const config = { partnerId: '123', partnerKey: 'test-key', baseUrl: 'https://openplatform.sandbox.test-stable.shopee.sg' }
+const shop = { shopId: '456', accessToken: 'test-token' }
+const response = data => new Response(JSON.stringify({ error: '', response: data }), {
+  headers: { 'Content-Type': 'application/json' }
+})
+const daysBefore = (date, count) => new Date(Date.parse(date + 'T00:00:00Z') - count * 86400000).toISOString().slice(0, 10)
+
+test('local read requests require a matching loopback origin in development only', () => {
+  const redirect = 'https://mobwms.vercel.app/api/shopee/callback'
+  const local = 'http://localhost:3000/api/shopee/read'
+  assert.equal(isReadOriginAllowed('http://localhost:3000', redirect, local, 'development'), true)
+  assert.equal(isReadOriginAllowed('http://localhost:3001', redirect, local, 'development'), false)
+  assert.equal(isReadOriginAllowed('http://localhost:3000', redirect, local, 'production'), false)
+  assert.equal(isReadOriginAllowed('https://evil.example', redirect, 'https://evil.example/api/shopee/read', 'development'), false)
+  assert.equal(isReadOriginAllowed('https://mobwms.vercel.app', redirect, 'https://mobwms.vercel.app/api/shopee/read', 'production'), true)
+  assert.equal(isReadOriginAllowed(null, redirect, local, 'development'), false)
+})
+
+test('WIB windows cover the selected period without overlap and cap today at now', () => {
+  const now = Date.parse('2026-12-18T04:00:00Z')
+  assert.equal(wibDate(now), '2026-12-18')
+  assert.equal(dateStartWib('2026-12-18'), Date.parse('2026-12-17T17:00:00Z') / 1000)
+  const first = orderWindow('2026-11-18', '2026-12-18', 0, now)
+  const second = orderWindow('2026-11-18', '2026-12-18', 1, now)
+  const third = orderWindow('2026-11-18', '2026-12-18', 2, now)
+  assert.equal(first.timeTo - first.timeFrom, 15 * 86400 - 1)
+  assert.equal(second.timeFrom, first.timeTo + 1)
+  assert.equal(third.timeFrom, second.timeTo + 1)
+  assert.equal(third.timeTo, now / 1000)
+  assert.equal(third.hasNextWindow, false)
+  assert.equal(orderWindow('2026-02-30', '2026-12-18', 0, now), null)
+  assert.equal(orderWindow('2026-12-19', '2026-12-19', 0, now), null)
+  assert.equal(orderWindow('2026-12-18', '2026-12-17', 0, now), null)
+  assert.equal(orderWindow('2026-12-18', '2026-12-18', 1, now), null)
+})
+
+test('views retain only order and stock fields needed for preview', () => {
+  const view = orderView({ order_sn: 'A', buyer_username: 'private', recipient_address: { phone: 'private' },
+    item_list: [{ item_name: 'Bag', model_sku: 'B1', model_quantity_purchased: 2 }] })
+  assert.equal(view.items[0].quantity, 2)
+  assert.ok(!JSON.stringify(view).includes('private'))
+  assert.equal(stockView({ item_id: 1, stock_info_v2: {} }).available, null)
+  assert.equal(stockView({ item_id: 1 }, { model_id: 2, stock_info_v2: {
+    summary_info: { total_available_stock: 0, total_reserved_stock: 3 }
+  } }).available, 0)
+  assert.equal(isSandbox(config), true)
+  assert.equal(isSandbox({ baseUrl: 'https://partner.shopeemobile.com' }), false)
+})
+
+test('order trend counts orders and purchased units by WIB day, including zero days', () => {
+  const orders = [
+    { createdAt: Date.parse('2026-12-17T16:59:00Z') / 1000, items: [{ quantity: 2 }] },
+    { createdAt: Date.parse('2026-12-17T17:01:00Z') / 1000, items: [{ quantity: 3 }, { quantity: 1 }] },
+    { createdAt: Date.parse('2026-12-17T18:00:00Z') / 1000, items: [{ quantity: 2 }] }
+  ]
+  assert.deepEqual(orderTrend(orders, '2026-12-18', '2026-12-19'), [
+    { date: '2026-12-18', orders: 2, quantity: 6 },
+    { date: '2026-12-19', orders: 0, quantity: 0 }
+  ])
+})
+
+test('orders use only signed GETs, fetch details, and return the next cursor', async t => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const parsed = new URL(url)
+    calls.push(parsed)
+    assert.equal(options.method, 'GET')
+    assert.ok(parsed.searchParams.get('sign'))
+    assert.equal(parsed.searchParams.get('access_token'), shop.accessToken)
+    if (parsed.pathname.endsWith('/get_order_list')) {
+      return response({ order_list: [{ order_sn: 'A' }], more: true, next_cursor: 'next' })
+    }
+    assert.equal(parsed.searchParams.get('order_sn_list'), 'A')
+    return response({ order_list: [{ order_sn: 'A', order_status: 'COMPLETED', total_amount: 50,
+      currency: 'IDR', buyer_username: 'private', item_list: [] }] })
+  })
+  const today = wibDate()
+  const result = await readOrders(config, shop, { from: daysBefore(today, 20), to: today, page: { window: 0, cursor: '' } })
+  assert.equal(calls.length, 2)
+  assert.deepEqual(result.next, { window: 0, cursor: 'next', asOf: result.asOf })
+  assert.equal(result.orders[0].total, 50)
+  assert.ok(!JSON.stringify(result).includes('private'))
+  assert.equal(Number(calls[0].searchParams.get('time_to')) - Number(calls[0].searchParams.get('time_from')), 15 * 86400 - 1)
+})
+
+test('stock reads item and variant stock without any write endpoint', async t => {
+  const paths = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const parsed = new URL(url)
+    paths.push(parsed.pathname)
+    assert.equal(options.method, 'GET')
+    if (parsed.pathname.endsWith('/get_item_list')) {
+      assert.deepEqual(parsed.searchParams.getAll('item_status'), ['NORMAL', 'UNLIST', 'BANNED', 'REVIEWING'])
+      return response({ item: [{ item_id: 1 }, { item_id: 2 }], has_next_page: true, next_offset: 12 })
+    }
+    if (parsed.pathname.endsWith('/get_item_base_info')) {
+      return response({ item_list: [
+        { item_id: 1, item_name: 'Simple', item_sku: 'S', has_model: false,
+          stock_info_v2: { summary_info: { total_available_stock: 4 } } },
+        { item_id: 2, item_name: 'Variant', item_sku: 'P', has_model: true }
+      ] })
+    }
+    assert.ok(parsed.pathname.endsWith('/get_model_list'))
+    return response({ model: [{ model_id: 3, model_sku: 'V', stock_info_v2: {
+      summary_info: { total_available_stock: 7, total_reserved_stock: 1 }
+    } }] })
+  })
+  const result = await readStock(config, shop)
+  assert.equal(paths.length, 3)
+  assert.deepEqual(result.rows.map(row => row.available), [4, 7])
+  assert.equal(result.rows[1].modelSku, 'V')
+  assert.equal(result.next, 12)
+  assert.equal(result.incomplete, 0)
+})
+
+test('stock matrix uses Shopee variation options and combines the same SKU and name', () => {
+  const item = { item_id: 1, item_name: 'Hoodie', item_sku: 'HD-1' }
+  const tiers = [
+    { name: 'Warna', option_list: [{ option: 'Hitam' }, { option: 'Putih' }] },
+    { name: 'Ukuran', option_list: [{ option: 'M' }, { option: 'L' }] }
+  ]
+  const rows = [
+    stockView(item, { model_id: 11, tier_index: [0, 0], stock_info_v2: { summary_info: { total_available_stock: 4 } } }, tiers),
+    stockView(item, { model_id: 12, tier_index: [1, 0], stock_info_v2: { summary_info: { total_available_stock: 3 } } }, tiers),
+    stockView(item, { model_id: 13, tier_index: [0, 1], stock_info_v2: { summary_info: { total_available_stock: 2 } } }, tiers)
+  ]
+  const matrix = stockMatrix(rows)
+  assert.deepEqual(matrix.sizes, ['M', 'L'])
+  assert.equal(matrix.products.length, 1)
+  assert.equal(matrix.products[0].sizeQty.get('M').qty, 7)
+  assert.equal(matrix.products[0].sizeQty.get('L').qty, 2)
+  assert.equal(matrix.products[0].total, 9)
+})
+
+test('missing variant data is reported without inventing stock', async t => {
+  t.mock.method(globalThis, 'fetch', async url => {
+    const path = new URL(url).pathname
+    if (path.endsWith('/get_item_list')) return response({ item: [{ item_id: 1 }], has_next_page: false })
+    if (path.endsWith('/get_item_base_info')) return response({ item_list: [{ item_id: 1, has_model: true }] })
+    return new Response(JSON.stringify({ error: 'error_rate_limit' }))
+  })
+  const result = await readStock(config, shop)
+  assert.deepEqual(result.rows, [])
+  assert.equal(result.incomplete, 1)
+})

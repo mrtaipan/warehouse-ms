@@ -11,6 +11,7 @@ import {
   openPreviewWindow,
 } from '../directory/po-directory-utils'
 import MaterialInspectionModal from './material-inspection-modal'
+import SalesSnapshot from './sales-snapshot'
 import { printMaterialInspectionPdf } from './print-material-inspection'
 import { appendPdfPages } from './cmt-inspection-pdf'
 
@@ -98,6 +99,14 @@ function InventoryIcon() {
     <svg viewBox="0 0 24 24" aria-hidden="true" className={styles.calendarIcon}>
       <path d="M3.5 9 12 4l8.5 5v10.5h-17V9Z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
       <path d="M8 19.5v-6h8v6M3.5 9h17" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+function SalesIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={styles.calendarIcon}>
+      <path d="M4.5 19.5h15M7 16V11m5 5V7m5 9V4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
     </svg>
   )
 }
@@ -2130,6 +2139,7 @@ export default function ArklineProgressOverviewPage() {
   const canOpenKanbanDetail = isExternalView || role === 'admin' || access.progressKanbanAdd || access.progressKanbanEdit
   const canOpenMaterialProgressDetail = isExternalView || role === 'admin' || access.progressMaterials || access.progressKanbanAdd || access.progressKanbanEdit
   const requestedPoId = String(searchParams.get('po') || '').trim().toUpperCase()
+  const requestedView = searchParams.get('view')
   const [view, setView] = useState('')
   const [monthDate, setMonthDate] = useState(() => new Date())
   const [lastRefresh, setLastRefresh] = useState(() => new Date())
@@ -2239,6 +2249,8 @@ export default function ArklineProgressOverviewPage() {
       if (current === 'calendar' && access.progressCalendar) return current
       if (current === 'products' && access.progressProducts) return current
       if (current === 'inventory' && access.progressInventory) return current
+      if (current === 'sales' && role === 'admin') return current
+      if (!current && requestedView === 'sales' && role === 'admin') return 'sales'
       if (access.progressKanban) return 'kanban'
       if (access.progressMaterials) return 'materials'
       if (access.progressCalendar) return 'calendar'
@@ -2246,7 +2258,7 @@ export default function ArklineProgressOverviewPage() {
       if (access.progressInventory) return 'inventory'
       return current
     })
-  }, [access.progressCalendar, access.progressInventory, access.progressKanban, access.progressMaterials, access.progressProducts, accessLoading, isExternalView])
+  }, [access.progressCalendar, access.progressInventory, access.progressKanban, access.progressMaterials, access.progressProducts, accessLoading, isExternalView, requestedView, role])
 
   useEffect(() => {
     void refreshRows()
@@ -5468,11 +5480,23 @@ export default function ArklineProgressOverviewPage() {
                     <InventoryIcon />
                   </button>
                 ) : null}
+                {role === 'admin' ? (
+                  <button
+                    type="button"
+                    aria-label="Sales snapshot view"
+                    aria-pressed={view === 'sales'}
+                    data-view-label="Sales Snapshot"
+                      className={`${styles.segmentButton} ${view === 'sales' ? styles.segmentButtonActive : ''}`.trim()}
+                    onClick={() => setView('sales')}
+                  >
+                      <SalesIcon />
+                  </button>
+                ) : null}
               </div>
             ) : null}
           </div>
 
-          <div className={styles.toolbar}>
+          {view !== 'sales' && <div className={styles.toolbar}>
             <div className={styles.filterCluster}>
               {view !== 'inventory' ? <div className={styles.filterField}>
                 <span>Product / PO</span>
@@ -5503,13 +5527,15 @@ export default function ArklineProgressOverviewPage() {
                 {loadError || message || `Refreshed at ${lastRefresh.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`}
               </div>
             </div>
-          </div>
+          </div>}
         </div>
 
         {accessLoading || !view ? (
           <div className={styles.emptyColumn}>Loading progress snapshot...</div>
-        ) : loading ? (
+        ) : loading && view !== 'sales' ? (
           <div className={styles.emptyColumn}>Loading progress snapshot...</div>
+        ) : view === 'sales' ? (
+          <SalesSnapshot />
         ) : view === 'kanban' ? (
           <div className={styles.boardGrid}>
             {BOARD_STATUSES.map((status) => (
