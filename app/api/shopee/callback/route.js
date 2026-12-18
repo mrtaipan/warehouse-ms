@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { timingSafeEqual } from 'node:crypto'
 import { shopeeAdmin } from '@/lib/shopee/admin'
 import { shopeeConfig, signedUrl, shopeeRequest, encryptToken } from '@/lib/shopee/client'
+import { tokenExpiresAt } from '@/lib/shopee/token-expiry.mjs'
 import { createAdminClient } from '@/utils/supabase/admin'
 
 export const runtime = 'nodejs'
@@ -41,7 +42,8 @@ export async function GET(request) {
       shop_id: shopId, shop_name: shop.shop_name || null,
       access_token_encrypted: encryptToken(tokens.access_token, config.encryptionKey),
       refresh_token_encrypted: encryptToken(tokens.refresh_token, config.encryptionKey),
-      expires_at: new Date(Date.now() + tokens.expire_in * 1000).toISOString(),
+      expires_at: tokenExpiresAt(tokens.expire_in),
+      refresh_state: null, refresh_attempt_id: null, refresh_started_at: null,
       connected_by: user.id, updated_at: new Date().toISOString()
     }, { onConflict: 'shop_id' })
     if (error) return finish('storage_failed')
