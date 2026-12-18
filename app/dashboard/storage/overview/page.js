@@ -43,7 +43,7 @@ const STORAGE_BUNDLE_SELECT_COLUMNS = 'id, bundle_code, bundle_name, bundle_unit
 const STORAGE_BUNDLE_COMPONENT_SELECT_COLUMNS = 'id, bundle_id, sku, product_name, size_label, allocated_qty'
 const STORAGE_MOVEMENT_SELECT_COLUMNS = 'id, warehouse_storage_id, temporary_sales_item_id, movement_type, qty, from_location_label, to_location_label, item_name, size, sku_id, created_by, created_at, temporary_item:warehouse_temporary_sales_items(group_code)'
 const PUTAWAY_QUEUE_SELECT_COLUMNS = 'id, restock_request_id, source_storage_id, source_location_label, source_pl_packing_item_id, sku_id, item_name, size, group_code, qty, target_rack_location_id, status, notes, created_at, created_by, stored_at, stored_by'
-const WAREHOUSE_STORAGE_BASE_SELECT_COLUMNS = 'id, rack_location_id, source_pl_packing_item_id, source_variant_code, sku_id, item_name, size, qty, notes, created_at, updated_at'
+const WAREHOUSE_STORAGE_BASE_SELECT_COLUMNS = 'id, rack_location_id, source_pl_packing_item_id, source_arkline_po_item_receipt_id, source_variant_code, sku_id, item_name, size, qty, notes, created_at, updated_at'
 const WAREHOUSE_STORAGE_CATEGORY_SELECT_COLUMNS = `${WAREHOUSE_STORAGE_BASE_SELECT_COLUMNS}, category_id`
 const WAREHOUSE_STORAGE_SELECT_COLUMNS = `${WAREHOUSE_STORAGE_CATEGORY_SELECT_COLUMNS}, brand_code`
 const WAREHOUSE_STORAGE_LEGACY_BASE_SELECT_COLUMNS = 'id, rack_location_id, sku_id, item_name, size, qty, notes, created_at, updated_at'
@@ -513,8 +513,20 @@ function getQueueItemName(row = {}) {
 }
 
 function getQueueKoliLabel(row = {}) {
+  if (row.package_type === 'ARKLINE_REJECT') {
+    return `Reject Koli ${row.koli_sequence || '-'} / ${row.size_label || '-'}`
+  }
+  if (row.package_type === 'ARKLINE_PO_RECEIPT') {
+    return `Arkline PO ${row.po_id || '-'} / ${row.size_label || '-'}`
+  }
+  if (row.package_type === 'ARKLINE_REWORK_RECEIPT') {
+    return `Arkline Return ${row.return_number || row.po_id || '-'} / ${row.size_label || '-'}`
+  }
   if (row.package_type === 'ARKLINE_RE_QC') {
     return `Arkline Re-QC A / ${row.return_number || row.po_id || 'Return'} / ${row.size_label || row.items?.[0]?.size_label || '-'}`
+  }
+  if (row.package_type === 'ARKLINE_QC') {
+    return `Arkline QC A / ${row.po_id || '-'} / ${row.size_label || row.items?.[0]?.size_label || '-'}`
   }
   if (row.package_type === 'RE_QC') {
     return 'Re-QC Grade A'
@@ -991,7 +1003,7 @@ async function fetchAllStorageQueueRows({ includeArkline }) {
   for (let offset = 0; includeArkline; offset += BATCH_SIZE) {
     const { data, error } = await supabase
       .from('arkline_reqc_grade_a_queue')
-      .select('id, finalization_id, size, qty, created_at, finalization:finalization_id (receipt_group_id, po_id, sku_induk, model_name, finalized_by, finalized_at, return_batch:return_batch_id (return_number))')
+      .select('id, finalization_id, size, qty, created_at, finalization:finalization_id (receipt_group_id, po_id, sku_induk, model_name, workflow_type, finalized_by, finalized_at, return_batch:return_batch_id (return_number))')
       .eq('status', 'STORAGE_QUEUE')
       .order('created_at', { ascending: false })
       .range(offset, offset + BATCH_SIZE - 1)
@@ -1003,7 +1015,7 @@ async function fetchAllStorageQueueRows({ includeArkline }) {
       inbound_id: null,
       packing_group_key: `ARKLINE_REQC::${line.id}`,
       storing_type: 'ARKLINE',
-      package_type: 'ARKLINE_RE_QC',
+      package_type: line.finalization?.workflow_type === 'INITIAL_QC' ? 'ARKLINE_QC' : 'ARKLINE_RE_QC',
       brand_code: 'ARKLINE',
       source_variant_code: line.finalization?.sku_induk || '',
       pl_name: line.finalization?.model_name || 'Arkline Re-QC item',
@@ -1014,6 +1026,70 @@ async function fetchAllStorageQueueRows({ includeArkline }) {
       po_id: line.finalization?.po_id || '',
       storage_status: 'queued',
       created_at: line.finalization?.finalized_at || line.created_at,
+    })))
+    if (!data || data.length < BATCH_SIZE) break
+  }
+
+  let arklineReceiptOffset = 0
+  while (includeArkline) {
+    const { data, error } = await supabase.rpc('arkline_po_storage_queue')
+      .order('created_at', { ascending: false })
+      .range(arklineReceiptOffset, arklineReceiptOffset + BATCH_SIZE - 1)
+    if (error) {
+      if (error.code !== 'PGRST202') throw error
+      break
+    }
+    allRows.push(...(data || []).map((receipt) => {
+      const receiptSku = String(receipt.sku || '').trim()
+      const normalizedSize = normalizeFilterValue(receipt.size)
+      return {
+        id: `arkline-receipt-${receipt.receipt_type}-${receipt.receipt_group_id || receipt.arkline_po_item_id}-${normalizedSize}`,
+        arkline_po_item_id: receipt.arkline_po_item_id,
+        receipt_group_id: receipt.receipt_group_id,
+        receipt_type: receipt.receipt_type,
+        inbound_id: null,
+        packing_group_key: `${receipt.receipt_type === 'REWORK_RETURN' ? 'ARKLINE_REWORK_RECEIPT' : 'ARKLINE_PO_RECEIPT'}::${receipt.receipt_group_id || receipt.arkline_po_item_id}::${normalizedSize}`,
+        storing_type: 'ARKLINE',
+        package_type: receipt.receipt_type === 'REWORK_RETURN' ? 'ARKLINE_REWORK_RECEIPT' : 'ARKLINE_PO_RECEIPT',
+        brand_code: 'ARKLINE',
+        po_id: receipt.po_id,
+        return_number: receipt.return_number,
+        source_variant_code: receiptSku,
+        pl_name: receipt.item_name || receiptSku || 'Arkline PO item',
+        size_label: receipt.size,
+        qty: Number(receipt.qty || 0),
+        qc_allocated_qty: Number(receipt.qc_allocated_qty || 0),
+        receive_date: receipt.receive_date,
+        packed_by: '',
+        storage_status: 'queued',
+        created_at: receipt.created_at || receipt.receive_date,
+      }
+    }))
+    if (!data || data.length < BATCH_SIZE) break
+    arklineReceiptOffset += BATCH_SIZE
+  }
+
+  for (let offset = 0; includeArkline; offset += BATCH_SIZE) {
+    const { data, error } = await supabase.rpc('arkline_reject_storage_queue')
+      .order('created_at', { ascending: false }).range(offset, offset + BATCH_SIZE - 1)
+    if (error) {
+      if (error.code === 'PGRST202') break
+      throw error
+    }
+    allRows.push(...(data || []).map((row) => ({
+      id: `arkline-reject-${row.outbound_id}`,
+      arkline_reject_outbound_id: row.outbound_id,
+      packing_group_key: `ARKLINE_REJECT::${row.outbound_id}`,
+      storing_type: 'ARKLINE',
+      package_type: 'ARKLINE_REJECT',
+      brand_code: 'ARKLINE',
+      source_variant_code: row.sku,
+      pl_name: row.item_name,
+      size_label: row.size,
+      koli_sequence: row.koli,
+      qty: row.qty,
+      storage_status: 'queued',
+      created_at: row.created_at,
     })))
     if (!data || data.length < BATCH_SIZE) break
   }
@@ -1501,6 +1577,7 @@ export default function StorageOverviewPage() {
     locationCode: '',
     subLocation: '',
     notes: '',
+    storeQty: '',
   })
   const [filters, setFilters] = useState({
     locationType: 'PALLET',
@@ -2315,7 +2392,8 @@ export default function StorageOverviewPage() {
 
   const queueStorageGroup = normalizeFilterValue(queueModalEntry?.storing_type)
   const queueEligibleRackLocations = scopedRackLocations.filter((item) => {
-    if (item.location_type !== 'PALLET' && !(item.location_type === 'SHELVING' && item.is_picking_shelf === false)) {
+    const isRejectQueue = queueModalEntry?.package_type === 'ARKLINE_REJECT'
+    if (item.location_type !== 'PALLET' && !(item.location_type === 'SHELVING' && (isRejectQueue || item.is_picking_shelf === false))) {
       return false
     }
 
@@ -2354,9 +2432,9 @@ export default function StorageOverviewPage() {
     )
     .sort((left, right) => naturalSort.compare(String(left.sub_location), String(right.sub_location)))
 
-  const selectedQueueLocation = queueSubLocationOptions.find(
-    (item) => item.sub_location === queueForm.subLocation
-  )
+  const selectedQueueLocation = queueModalEntry?.package_type === 'ARKLINE_REJECT'
+    ? queueEligibleRackLocations.find((item) => String(item.id) === queueForm.rackLocationId)
+    : queueSubLocationOptions.find((item) => item.sub_location === queueForm.subLocation)
   const temporaryStoreEligibleRackLocations = scopedRackLocations.filter((item) => {
     if (normalizeFilterValue(item.location_type) !== normalizeFilterValue(temporaryStoreForm.locationType)) return false
     if (temporaryStoreForm.locationType === 'RETUR_KEEPING') return false
@@ -2439,7 +2517,12 @@ export default function StorageOverviewPage() {
           package_type: row.package_type,
           brand_code: row.brand_code,
           return_number: row.return_number,
+          qc_allocated_qty: row.qc_allocated_qty,
           po_id: row.po_id,
+          arkline_po_item_id: row.arkline_po_item_id,
+          receipt_group_id: row.receipt_group_id,
+          receipt_type: row.receipt_type,
+          return_number: row.return_number,
           size_label: row.size_label,
           koli_sequence: row.koli_sequence,
           created_at: row.created_at,
@@ -3002,7 +3085,9 @@ export default function StorageOverviewPage() {
     [selectedQueueKeys]
   )
   const selectedQueueEntries = queueGroups.filter((entry) => selectedQueueKeySet.has(String(entry.key)))
-  const visibleQueueKeys = visibleQueueRows.map((entry) => String(entry.key))
+  const visibleQueueKeys = visibleQueueRows
+    .filter((entry) => entry.package_type !== 'ARKLINE_REWORK_RECEIPT')
+    .map((entry) => String(entry.key))
   const allVisibleQueueSelected =
     visibleQueueKeys.length > 0 &&
     visibleQueueKeys.every((key) => selectedQueueKeySet.has(key))
@@ -3212,6 +3297,8 @@ export default function StorageOverviewPage() {
   function toggleQueueSelection(queueKey, checked) {
     const normalizedKey = String(queueKey || '').trim()
     if (!normalizedKey) return
+    const entry = queueGroups.find((row) => String(row.key) === normalizedKey)
+    if (checked && entry?.package_type === 'ARKLINE_REWORK_RECEIPT') return
 
     setSelectedQueueKeys((current) => {
       const currentSet = new Set(current.map((value) => String(value)))
@@ -4168,7 +4255,17 @@ export default function StorageOverviewPage() {
     }
 
     if (new Set(selectedQueueEntries.map((entry) => entry.package_type || 'PL')).size > 1) {
-      setError('Select PL, Reguler Re-QC, and Arkline Re-QC items separately.')
+      setError('Select one queue source type at a time.')
+      return
+    }
+
+    if (selectedQueueEntries[0]?.package_type === 'ARKLINE_REJECT' && selectedQueueEntries.length > 1) {
+      setError('Store one reject koli, product and size at a time.')
+      return
+    }
+
+    if (selectedQueueEntries[0]?.package_type === 'ARKLINE_PO_RECEIPT' && selectedQueueEntries.length > 1) {
+      setError('Store one Arkline PO product and size at a time so its quantity can be allocated precisely.')
       return
     }
 
@@ -4180,6 +4277,8 @@ export default function StorageOverviewPage() {
       locationCode: '',
       subLocation: '',
       notes: '',
+      storeQty: ['ARKLINE_PO_RECEIPT', 'ARKLINE_REJECT'].includes(selectedQueueEntries[0]?.package_type) ? String(selectedQueueEntries[0].totalQty || '') : '',
+      rackLocationId: '',
     })
     setQueueModalError('')
     setError('')
@@ -4196,6 +4295,7 @@ export default function StorageOverviewPage() {
       locationCode: '',
       subLocation: '',
       notes: '',
+      storeQty: '',
     })
   }
 
@@ -5723,6 +5823,60 @@ export default function StorageOverviewPage() {
       return
     }
 
+    if (queueModalEntry.package_type === 'ARKLINE_REJECT') {
+      const storeQty = Number(queueForm.storeQty || 0)
+      if (!Number.isInteger(storeQty) || storeQty < 1 || storeQty > queueModalEntry.totalQty) {
+        setQueueModalError(`Enter a whole-number quantity from 1 to ${queueModalEntry.totalQty}.`)
+        setStoringQueue(false)
+        return
+      }
+      const { data, error: storeError } = await supabase.rpc('store_arkline_reject_queue_qty', {
+        p_outbound_id: queueItems[0].arkline_reject_outbound_id,
+        p_rack_location_id: selectedQueueLocation.id,
+        p_qty: storeQty,
+        p_notes: queueForm.notes.trim() || null,
+      })
+      if (storeError) {
+        setQueueModalError(storeError.message)
+        setStoringQueue(false)
+        return
+      }
+      await refreshInventoryData({ forceStorage: true })
+      setSelectedQueueKeys((current) => current.filter((key) => String(key) !== String(queueModalEntry.key)))
+      setSuccess(`${storeQty} pcs stored. ${Number(data?.remaining_qty || 0)} pcs remain in Storage Queue.`)
+      setStoringQueue(false)
+      closeQueueModal()
+      return
+    }
+
+    if (queueModalEntry.package_type === 'ARKLINE_PO_RECEIPT') {
+      const storeQty = Number(queueForm.storeQty || 0)
+      if (!Number.isInteger(storeQty) || storeQty < 1 || storeQty > queueModalEntry.totalQty) {
+        setQueueModalError(`Enter a whole-number quantity from 1 to ${queueModalEntry.totalQty}.`)
+        setStoringQueue(false)
+        return
+      }
+      const { data, error: storeError } = await supabase.rpc('store_arkline_po_receipt_qty', {
+        p_arkline_po_item_id: queueModalEntry.arkline_po_item_id,
+        p_size: queueModalEntry.size_label,
+        p_rack_location_id: selectedQueueLocation.id,
+        p_qty: storeQty,
+        p_notes: queueForm.notes.trim() || null,
+        p_receipt_group_id: queueModalEntry.receipt_group_id || null,
+      })
+      if (storeError) {
+        setQueueModalError(storeError.message)
+        setStoringQueue(false)
+        return
+      }
+      await refreshInventoryData({ forceStorage: true })
+      setSelectedQueueKeys((current) => current.filter((key) => !queueEntries.some((entry) => String(entry.key) === String(key))))
+      setSuccess(`${storeQty} pcs of ${queueModalEntry.size_label} stored. ${Number(data?.remaining_qty || 0)} pcs remain in Arkline PO Storage Queue.`)
+      setStoringQueue(false)
+      closeQueueModal()
+      return
+    }
+
     const storedBy = await getCurrentUserEmail()
     const arklineReqcItems = queueItems.filter((item) => item.arkline_reqc_queue_id)
     if (arklineReqcItems.length) {
@@ -5745,7 +5899,8 @@ export default function StorageOverviewPage() {
 
       await refreshInventoryData({ forceStorage: true })
       setSelectedQueueKeys((current) => current.filter((key) => !queueEntries.some((entry) => String(entry.key) === String(key))))
-      setSuccess(`${arklineReqcItems.length} Arkline Re-QC Grade A item(s) stored successfully.`)
+      const workflowLabel = arklineReqcItems[0]?.package_type === 'ARKLINE_QC' ? 'Arkline QC' : 'Arkline Re-QC'
+      setSuccess(`${arklineReqcItems.length} ${workflowLabel} Grade A item(s) stored successfully.`)
       setStoringQueue(false)
       closeQueueModal()
       return
@@ -6086,6 +6241,7 @@ export default function StorageOverviewPage() {
         const matchingDestinationRow = workingStorageRows.find((row) => (
           String(row.id) !== String(entry.id) &&
           String(row.rack_location_id) === String(selectedMoveLocation.id) &&
+          String(row.source_arkline_po_item_receipt_id || '') === String(entry.source_arkline_po_item_receipt_id || '') &&
           normalizeStorageSku(row.sku_id || row.source_variant_code || row.item_name) === normalizeStorageSku(entry.sku_id || entry.source_variant_code || entry.item_name) &&
           normalizeSizeValue(row.size) === normalizeSizeValue(entry.size)
         ))
@@ -6185,6 +6341,7 @@ export default function StorageOverviewPage() {
             .insert({
               rack_location_id: selectedMoveLocation.id,
               source_pl_packing_item_id: entry.source_pl_packing_item_id || null,
+              source_arkline_po_item_receipt_id: entry.source_arkline_po_item_receipt_id || null,
               source_variant_code: entry.source_variant_code || null,
               sku_id: entry.sku_id || null,
               item_name: entry.item_name || null,
@@ -7704,12 +7861,13 @@ export default function StorageOverviewPage() {
                         checked={allVisibleQueueSelected}
                         onChange={(event) => toggleVisibleQueueSelection(event.target.checked)}
                         style={styles.rowCheckbox}
+                        disabled={visibleQueueKeys.length === 0}
                         aria-label="Select visible storage queue koli"
                       />
                     </th>
                   ) : null}
-                  <th style={styles.th}>GRN</th>
-                  <th style={styles.th}>Koli</th>
+                  <th style={styles.th}>GRN / PO</th>
+                  <th style={styles.th}>Koli / Receipt</th>
                   <th style={styles.th}>SKU</th>
                   <th style={styles.th}>Item</th>
                   <th style={styles.th}>Size</th>
@@ -7730,17 +7888,21 @@ export default function StorageOverviewPage() {
                             checked={selectedQueueKeySet.has(String(entry.key))}
                             onChange={(event) => toggleQueueSelection(entry.key, event.target.checked)}
                             style={styles.rowCheckbox}
+                            disabled={entry.package_type === 'ARKLINE_REWORK_RECEIPT'}
+                            title={entry.package_type === 'ARKLINE_REWORK_RECEIPT' ? 'Awaiting Re-QC Grade A finalization' : undefined}
                             aria-label={`Select ${getQueueKoliLabel(entry)}`}
                           />
                         </td>
                       ) : null}
-                      <td style={styles.td}>{inbound?.grn_number || '-'}</td>
+                      <td style={styles.td}>{['ARKLINE_PO_RECEIPT', 'ARKLINE_REWORK_RECEIPT', 'ARKLINE_QC', 'ARKLINE_RE_QC'].includes(entry.package_type) ? entry.po_id || '-' : inbound?.grn_number || '-'}</td>
                       <td style={styles.td}>{getQueueKoliLabel(entry)}</td>
                       <td style={styles.td}>{getSkuList(entry.items).join(', ') || '-'}</td>
                       <td style={styles.td}>{getQueueGroupItemsLabel(entry.items)}</td>
                       <td style={styles.td}>{getQueueGroupSizeLabel(entry.items)}</td>
                       <td style={styles.td}>{entry.totalQty}</td>
-                      <td style={styles.td}>{entry.storing_type || '-'}</td>
+                      <td style={styles.td}>{entry.package_type === 'ARKLINE_REWORK_RECEIPT'
+                        ? `Awaiting Re-QC${entry.qc_allocated_qty > 0 ? ` · ${entry.qc_allocated_qty} allocated` : ''}`
+                        : entry.storing_type || '-'}</td>
                     </tr>
                   )
                 })}
@@ -8762,7 +8924,7 @@ export default function StorageOverviewPage() {
             <div style={styles.modalHeader}>
               <div style={styles.modalTitleGroup}>
                 <p style={styles.modalEyebrow}>Warehouse</p>
-                <h2 style={styles.modalTitle}>Store Queue Item</h2>
+                <h2 style={styles.modalTitle}>{queueModalEntry.package_type === 'ARKLINE_PO_RECEIPT' ? 'Store Arkline PO Receipt' : 'Store Queue Item'}</h2>
               </div>
               <div style={styles.modalHeaderActions}>
                 <button type="button" onClick={closeQueueModal} style={styles.modalCancelButton}>
@@ -8778,7 +8940,7 @@ export default function StorageOverviewPage() {
               <span style={styles.selectedLocationLabel}>
                 {queueModalEntries.length > 1
                   ? `${queueModalEntries.length} Koli Selected`
-                  : `${queueModalEntry.package_type === 'ARKLINE_RE_QC' ? 'Arkline Re-QC' : queueModalEntry.package_type === 'RE_QC' ? 'Re-QC' : inboundById.get(Number(queueModalEntry.inbound_id))?.grn_number || 'PL Item'} / ${getQueueKoliLabel(queueModalEntry)}`}
+                  : `${queueModalEntry.package_type === 'ARKLINE_PO_RECEIPT' ? `Arkline PO ${queueModalEntry.po_id || '-'}` : queueModalEntry.package_type === 'ARKLINE_QC' ? `Arkline QC ${queueModalEntry.po_id || '-'}` : queueModalEntry.package_type === 'ARKLINE_RE_QC' ? 'Arkline Re-QC' : queueModalEntry.package_type === 'RE_QC' ? 'Re-QC' : inboundById.get(Number(queueModalEntry.inbound_id))?.grn_number || 'PL Item'} / ${getQueueKoliLabel(queueModalEntry)}`}
               </span>
               <strong style={styles.selectedLocationValue}>
                 {queueModalEntries.length > 1
@@ -8805,7 +8967,7 @@ export default function StorageOverviewPage() {
                 {queueModalEntries.map((entry) => (
                   <div key={entry.key} style={styles.queueConfirmGroup}>
                     <span style={styles.selectedLocationLabel}>
-                      {entry.package_type === 'ARKLINE_RE_QC' ? 'Arkline Re-QC' : entry.package_type === 'RE_QC' ? 'Re-QC' : inboundById.get(Number(entry.inbound_id))?.grn_number || 'PL Item'} / {getQueueKoliLabel(entry)}
+                      {entry.package_type === 'ARKLINE_PO_RECEIPT' ? `Arkline PO ${entry.po_id || '-'}` : entry.package_type === 'ARKLINE_QC' ? `Arkline QC ${entry.po_id || '-'}` : entry.package_type === 'ARKLINE_RE_QC' ? 'Arkline Re-QC' : entry.package_type === 'RE_QC' ? 'Re-QC' : inboundById.get(Number(entry.inbound_id))?.grn_number || 'PL Item'} / {getQueueKoliLabel(entry)}
                     </span>
                     {entry.items.map((item) => (
                       <div key={item.id} style={styles.queueConfirmRow}>
@@ -8820,7 +8982,22 @@ export default function StorageOverviewPage() {
             </div>
 
             <form id="storage-queue-form" onSubmit={handleQueueStoreSubmit} style={styles.modalForm}>
-              <div style={styles.filtersGrid}>
+              {queueModalEntry.package_type === 'ARKLINE_REJECT' ? (
+                <div style={styles.field}>
+                  <label style={styles.label}>Pallet / Shelving Location</label>
+                  <select
+                    style={styles.select}
+                    value={queueForm.rackLocationId || ''}
+                    onChange={(event) => setQueueForm((current) => ({ ...current, rackLocationId: event.target.value }))}
+                    required
+                  >
+                    <option value="">Select location</option>
+                    {queueEligibleRackLocations.map((location) => (
+                      <option key={location.id} value={String(location.id)}>{getLocationLabel(location)}</option>
+                    ))}
+                  </select>
+                </div>
+              ) : <div style={styles.filtersGrid}>
                 <div style={styles.field}>
                   <label style={styles.label}>Warehouse Location</label>
                   <select
@@ -8876,7 +9053,7 @@ export default function StorageOverviewPage() {
                     ))}
                   </select>
                 </div>
-              </div>
+              </div>}
 
               <div style={styles.selectedLocationBox}>
                 <span style={styles.selectedLocationLabel}>Selected Slot</span>
@@ -8884,6 +9061,25 @@ export default function StorageOverviewPage() {
                   {selectedQueueLocation ? getLocationLabel(selectedQueueLocation) : 'Choose a full location first'}
                 </strong>
               </div>
+
+              {['ARKLINE_PO_RECEIPT', 'ARKLINE_REJECT'].includes(queueModalEntry.package_type) ? (
+                <div style={styles.field}>
+                  <label style={styles.label} htmlFor="arkline-po-store-qty">Qty to Store (available {queueModalEntry.totalQty} pcs)</label>
+                  <input
+                    id="arkline-po-store-qty"
+                    name="storeQty"
+                    type="number"
+                    min="1"
+                    max={queueModalEntry.totalQty}
+                    step="1"
+                    value={queueForm.storeQty || ''}
+                    onChange={handleQueueInputChange}
+                    style={styles.input}
+                    disabled={storingQueue}
+                    required
+                  />
+                </div>
+              ) : null}
 
               <div style={styles.field}>
                 <label style={styles.label}>Notes</label>

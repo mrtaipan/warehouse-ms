@@ -804,6 +804,17 @@ const styles = {
     padding: '24px',
     background: 'rgba(15, 23, 42, 0.48)',
   },
+  adjustmentModalOverlay: {
+    position: 'fixed',
+    inset: 0,
+    zIndex: 1400,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    boxSizing: 'border-box',
+    padding: '16px',
+    background: '#f8fafc',
+  },
   modalCard: {
     width: 'min(92vw, 520px)',
     maxHeight: '88vh',
@@ -1382,6 +1393,15 @@ export default function QcConfirmationRejectionPage() {
         postTargetModalOpen
     ),
   })
+
+  useEffect(() => {
+    if (!adjustmentModalOpen) return undefined
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = previousOverflow
+    }
+  }, [adjustmentModalOpen])
 
   const selectedInbound = useMemo(
     () => qcItems.find((item) => item.inbound?.grn_number === grnFilter)?.inbound || null,
@@ -2701,8 +2721,8 @@ export default function QcConfirmationRejectionPage() {
           </div>
         </div>
       ) : null}
-      {canEditConfirmation && adjustmentModalOpen ? (
-        <div style={styles.modalOverlay} role="dialog" aria-modal="true" onClick={() => setAdjustmentModalOpen(false)}>
+      {canEditConfirmation && adjustmentModalOpen && typeof document !== 'undefined' ? createPortal(
+        <div style={styles.adjustmentModalOverlay} role="dialog" aria-modal="true" onClick={() => setAdjustmentModalOpen(false)}>
           <div style={styles.modalCard} onClick={(event) => event.stopPropagation()}>
             <div style={styles.sectionHeaderRow}>
               <h2 style={styles.sectionTitle}>Adjustment</h2>
@@ -2794,7 +2814,8 @@ export default function QcConfirmationRejectionPage() {
               </>
             ) : null}
           </div>
-        </div>
+        </div>,
+        document.body
       ) : null}
       {takeGradeModalOpen ? (
         <div style={styles.modalOverlay} role="dialog" aria-modal="true" onClick={handleCloseTakeGradeModal}>

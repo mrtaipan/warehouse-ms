@@ -687,17 +687,25 @@ async function loadInventorySnapshotRows() {
   const categoryResult = await supabase
     .from('dir_categories')
     .select('id, category_name, full_name')
+  const { data: arklineProducts } = await supabase
+    .from('arkline_dir_products')
+    .select('sku_induk, kategori_pengadaan')
 
 
   if (storageResult.error) throw new Error(storageResult.error.message)
   const categoryById = new Map((categoryResult.data || []).map((row) => [String(row.id), row]))
+  const procurementCategoryBySku = new Map((arklineProducts || [])
+    .filter((product) => product.sku_induk && product.kategori_pengadaan)
+    .map((product) => [String(product.sku_induk).trim().toUpperCase(), String(product.kategori_pengadaan).trim().toUpperCase()]))
 
   return (storageResult.data || []).map((row) => {
     const category = categoryById.get(String(row.category_id || ''))
+    const sku = String(row.sku_id || row.source_variant_code || '').trim().toUpperCase()
 
     return {
       ...row,
       categoryLabel: category?.full_name || category?.category_name || row.brand_code || 'Uncategorized',
+      procurementCategory: procurementCategoryBySku.get(sku) || '',
     }
   })
 }
@@ -2135,6 +2143,7 @@ export default function ArklineProgressOverviewPage() {
   const [inventoryError, setInventoryError] = useState('')
   const [inventorySearch, setInventorySearch] = useState('')
   const [inventoryCategoryFilter, setInventoryCategoryFilter] = useState('')
+  const [inventoryProcurementCategoryFilter, setInventoryProcurementCategoryFilter] = useState('')
   const [inventorySizeFilter, setInventorySizeFilter] = useState('')
   const [inventorySort, setInventorySort] = useState({ key: 'name', direction: 'asc' })
   const [updateReasons, setUpdateReasons] = useState([])
@@ -2628,6 +2637,7 @@ export default function ArklineProgressOverviewPage() {
         .includes(search)
       return matchesSearch
         && (!inventoryCategoryFilter || row.categoryLabel === inventoryCategoryFilter)
+        && (!inventoryProcurementCategoryFilter || row.procurementCategory === inventoryProcurementCategoryFilter)
         && (!inventorySizeFilter || String(row.size || 'NO SIZE').trim().toUpperCase() === inventorySizeFilter)
     })
     const grouped = new Map()
@@ -2659,6 +2669,10 @@ export default function ArklineProgressOverviewPage() {
       totalQty: models.reduce((sum, model) => sum + model.qty, 0),
       skuCount: models.length,
       categories: [...new Set(inventoryRows.map((row) => row.categoryLabel).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+      procurementCategories: [...new Set(inventoryRows
+        .filter((row) => !inventoryCategoryFilter || row.categoryLabel === inventoryCategoryFilter)
+        .map((row) => row.procurementCategory)
+        .filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
       availableSizes: [
         ...RECEIPT_SIZE_ORDER.filter((size) => inventoryRows.some((row) => String(row.size || '').trim().toUpperCase() === size)),
         ...[...new Set(inventoryRows.map((row) => String(row.size || 'NO SIZE').trim().toUpperCase()))]
@@ -2666,7 +2680,7 @@ export default function ArklineProgressOverviewPage() {
           .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
       ],
     }
-  }, [inventoryRows, inventorySearch, inventoryCategoryFilter, inventorySizeFilter, inventorySort])
+  }, [inventoryRows, inventorySearch, inventoryCategoryFilter, inventoryProcurementCategoryFilter, inventorySizeFilter, inventorySort])
 
   const availableUpdateReasons = useMemo(() => {
     if (updateReasons.length) return updateReasons
@@ -2684,6 +2698,7 @@ export default function ArklineProgressOverviewPage() {
     if (view === 'inventory') {
       setInventorySearch('')
       setInventoryCategoryFilter('')
+      setInventoryProcurementCategoryFilter('')
       setInventorySizeFilter('')
       setMessage(`Refreshed at ${new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`)
       return
@@ -5644,9 +5659,19 @@ export default function ArklineProgressOverviewPage() {
             <div className={styles.inventoryFilters}>
               <label className={styles.filterField}>
                 <span>Category</span>
-                <select className={styles.select} value={inventoryCategoryFilter} onChange={(event) => setInventoryCategoryFilter(event.target.value)}>
+                <select className={styles.select} value={inventoryCategoryFilter} onChange={(event) => {
+                  setInventoryCategoryFilter(event.target.value)
+                  setInventoryProcurementCategoryFilter('')
+                }}>
                   <option value="">All categories</option>
                   {inventorySnapshot.categories.map((category) => <option key={category} value={category}>{category}</option>)}
+                </select>
+              </label>
+              <label className={styles.filterField}>
+                <span>Procurement Category</span>
+                <select className={styles.select} value={inventoryProcurementCategoryFilter} onChange={(event) => setInventoryProcurementCategoryFilter(event.target.value)}>
+                  <option value="">All procurement categories</option>
+                  {inventorySnapshot.procurementCategories.map((category) => <option key={category} value={category}>{category}</option>)}
                 </select>
               </label>
               <label className={styles.filterField}>
