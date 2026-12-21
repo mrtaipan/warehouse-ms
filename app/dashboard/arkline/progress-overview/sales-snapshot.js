@@ -35,7 +35,7 @@ function startForPeriod(today, period) {
   const date = new Date(`${today}T00:00:00Z`)
   if (period === 'monthly') {
     date.setUTCDate(1)
-    date.setUTCMonth(date.getUTCMonth() - 11)
+    date.setUTCMonth(date.getUTCMonth() - 2)
   } else if (period === 'annually') {
     date.setUTCMonth(0, 1)
     date.setUTCFullYear(date.getUTCFullYear() - 2)
@@ -46,8 +46,8 @@ function startForPeriod(today, period) {
 }
 
 function OrdersPreview({ shopId, today }) {
-  const [period, setPeriod] = useState('daily')
-  const [from, setFrom] = useState(() => startForPeriod(today, 'daily'))
+  const [period, setPeriod] = useState('monthly')
+  const [from, setFrom] = useState(() => startForPeriod(today, 'monthly'))
   const [to, setTo] = useState(today)
   const [metric, setMetric] = useState('orders')
   const [result, setResult] = useState(null)
@@ -55,6 +55,7 @@ function OrdersPreview({ shopId, today }) {
   const [error, setError] = useState('')
   const [hover, setHover] = useState(null)
   const chartRef = useRef(null)
+  const cachedRange = useRef(null)
   const [width, setWidth] = useState(900)
 
   useEffect(() => {
@@ -67,32 +68,65 @@ function OrdersPreview({ shopId, today }) {
     return () => observer.disconnect()
   }, [])
 
-  const load = useCallback(async (period, signal) => {
+  const load = useCallback(async (range, signal) => {
     setBusy(true)
     setError('')
-    setResult(null)
     setHover(null)
+    const cached = cachedRange.current
+    if (cached && Date.now() - cached.loadedAt < 5 * 60 * 1000 &&
+      range.from >= cached.from && range.to <= cached.to) {
+      setResult({ days: orderTrend(cached.orders, range.from, range.to),
+        incomplete: cached.incomplete, complete: true })
+      setBusy(false)
+      return
+    }
+    setResult(null)
     try {
+      const start = Date.parse(`${range.from}T00:00:00Z`)
+      const end = Date.parse(`${range.to}T00:00:00Z`)
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || range.to > today) {
+        throw new Error(messages.invalid_period)
+      }
+      const windowCount = Math.ceil((Math.floor((end - start) / 86400000) + 1) / 15)
       const orders = []
-      let page = { window: 0, cursor: '' }
       let incomplete = 0
       let pages = 0
-      do {
-        const data = await readData({ kind: 'orders', shopId, ...period, page }, signal)
-        orders.push(...data.orders)
-        incomplete += data.incomplete || 0
-        page = data.next
-        pages += 1
-        if (pages > 200) throw new Error('Too many orders to display. Choose a shorter date range.')
-      } while (page && !signal?.aborted)
+      let nextWindow = 0
+      let completed = 0
+      let stopped = false
+      async function worker() {
+        try {
+          while (nextWindow < windowCount && !signal?.aborted && !stopped) {
+            const windowIndex = nextWindow++
+            let page = { window: windowIndex, cursor: '' }
+            do {
+              const data = await readData({ kind: 'orders', shopId, ...range, page }, signal)
+              if (signal?.aborted || stopped) return
+              orders.push(...data.orders)
+              incomplete += data.incomplete || 0
+              if (++pages > 200) throw new Error('Too many orders to display. Choose a shorter date range.')
+              page = data.next?.window === windowIndex ? data.next : null
+            } while (page && !signal?.aborted && !stopped)
+            if (signal?.aborted || stopped) return
+            completed += 1
+            setResult({ days: orderTrend(orders, range.from, range.to), incomplete,
+              complete: false, completed, windowCount })
+          }
+        } catch (error) {
+          stopped = true
+          throw error
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(2, windowCount) }, worker))
       if (signal?.aborted) return
-      setResult({ days: orderTrend(orders, period.from, period.to), incomplete })
+      cachedRange.current = { ...range, orders, incomplete, loadedAt: Date.now() }
+      setResult({ days: orderTrend(orders, range.from, range.to), incomplete, complete: true })
     } catch (err) {
       if (!signal?.aborted) setError(err.message)
     } finally {
       if (!signal?.aborted) setBusy(false)
     }
-  }, [shopId])
+  }, [shopId, today])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -141,7 +175,7 @@ function OrdersPreview({ shopId, today }) {
         <label>To<input type="date" value={to} min={from} max={today} onChange={event => setTo(event.target.value)} required /></label>
       </div>
     </div>
-    <div className={styles.chartSummary}><strong>{result ? format(total) : '—'}</strong><span>{metricLabel} · {dateLabel(from)}–{dateLabel(to)} · WIB</span></div>
+    <div className={styles.chartSummary}><strong>{result ? format(total) : '—'}</strong><span>{metricLabel} · {dateLabel(from)}–{dateLabel(to)} · WIB · Excludes cancelled and unpaid orders{result && !result.complete ? ` · Loading ${result.completed}/${result.windowCount} time windows` : ''}</span></div>
     {error && <p className={styles.error} role="alert">{error}</p>}
     {!!result?.incomplete && <p className={styles.error}>{result.incomplete} order details are unavailable; the chart may be incomplete.</p>}
     <div ref={chartRef} className={styles.chartViewport} aria-busy={busy}>
@@ -166,7 +200,7 @@ function OrdersPreview({ shopId, today }) {
       {hover !== null && !busy && !error && points[hover] && <div className={styles.chartTooltip} style={{ left: Math.min(x(hover), width - 160), top: Math.max(14, y(values[hover]) - 68) }} role="tooltip">
         <strong>{pointLabel(points[hover].date)}</strong><span>{metricLabel}: {format(values[hover])}</span>
       </div>}
-      {busy && result && <div className={styles.chartLoading}>Updating chart…</div>}
+      {busy && result && <div className={styles.chartLoading}>Loading order data…</div>}
     </div>
     {result && !busy && !error && total === 0 && <p className={styles.chartEmpty}>No {metric === 'orders' ? 'orders' : 'products sold'} in this period.</p>}
   </section>
@@ -216,7 +250,7 @@ function StockPreview({ shopId }) {
           <table className={`${inventoryStyles.inventoryTable} ${inventoryStyles.inventoryMatrixTable}`}>
             <thead><tr><th>Item Name</th>{matrix.sizes.map(size => <th key={size} className={inventoryStyles.inventoryQtyCell}>{size === 'Tanpa ukuran' ? 'No size' : size === 'Ukuran tidak tersedia' ? 'Size unavailable' : size}</th>)}<th className={inventoryStyles.inventoryQtyCell}>Total</th></tr></thead>
             <tbody>{matrix.products.map(product => <tr key={product.key}>
-              <td><strong>{product.name || '—'}</strong>{product.sku && <small>{product.sku}</small>}</td>
+              <td><strong>{String(product.name || '—').toLocaleUpperCase('id-ID')}</strong></td>
               {matrix.sizes.map(size => {
                 const cell = product.sizeQty.get(size)
                 return <td key={size} className={inventoryStyles.inventoryQtyCell}>{cell?.hasStock ? cell.qty.toLocaleString('en-US') : '—'}</td>

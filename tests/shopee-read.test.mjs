@@ -107,6 +107,36 @@ test('orders use only signed GETs, fetch details, and return the next cursor', a
   assert.equal(Number(calls[0].searchParams.get('time_to')) - Number(calls[0].searchParams.get('time_from')), 15 * 86400 - 1)
 })
 
+test('order read skips cancelled and unpaid entries and batches detail requests', async t => {
+  const detailBatches = []
+  const entries = Array.from({ length: 100 }, (_, index) => ({
+    order_sn: `ORDER-${index}`,
+    order_status: index === 0 ? 'CANCELLED' : index === 1 ? 'UNPAID' : 'COMPLETED'
+  }))
+  t.mock.method(globalThis, 'fetch', async url => {
+    const parsed = new URL(url)
+    if (parsed.pathname.endsWith('/get_order_list')) {
+      assert.equal(parsed.searchParams.get('page_size'), '100')
+      assert.equal(parsed.searchParams.get('response_optional_fields'), 'order_status')
+      return response({ order_list: entries, more: false })
+    }
+    const ids = parsed.searchParams.get('order_sn_list').split(',')
+    detailBatches.push(ids)
+    assert.ok(ids.length <= 50)
+    assert.ok(!ids.includes('ORDER-0') && !ids.includes('ORDER-1'))
+    return response({ order_list: ids.map(id => ({
+      order_sn: id, order_status: id === 'ORDER-2' ? 'CANCELLED' : 'COMPLETED',
+      create_time: Math.floor(Date.now() / 1000), item_list: [{ model_quantity_purchased: 1 }]
+    })) })
+  })
+  const today = wibDate()
+  const result = await readOrders(config, shop, { from: today, to: today })
+  assert.equal(detailBatches.length, 2)
+  assert.equal(detailBatches.flat().length, 98)
+  assert.equal(result.orders.length, 97)
+  assert.ok(result.orders.every(order => order.status === 'COMPLETED'))
+})
+
 test('stock reads item and variant stock without any write endpoint', async t => {
   const paths = []
   t.mock.method(globalThis, 'fetch', async (url, options) => {

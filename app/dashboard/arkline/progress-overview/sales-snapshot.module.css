@@ -23,7 +23,7 @@
 .chartTooltip { position: absolute; display: grid; gap: 4px; min-width: 132px; padding: 9px 11px; border: 1px solid #dbe4f0; border-radius: 8px; background: #fff; box-shadow: 0 4px 14px rgb(15 23 42 / 10%); pointer-events: none; color: #334155; font-size: 12px; }
 .chartTooltip strong { color: #0f172a; }
 .chartPlaceholder { display: grid; min-height: 320px; place-items: center; color: #64748b; font-size: 13px; }
-.chartLoading { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(255 255 255 / 70%); color: #475569; font-size: 13px; }
+.chartLoading { position: absolute; top: 12px; right: 12px; padding: 8px 12px; border: 1px solid #dbe4f0; border-radius: 8px; background: #fff; color: #475569; font-size: 12px; box-shadow: 0 2px 8px rgb(15 23 42 / 6%); pointer-events: none; }
 .chartEmpty { margin: 0; color: #64748b; font-size: 12px; text-align: center; }
 .previewHeading { display: flex; justify-content: space-between; align-items: end; gap: 16px; }
 .previewHeading h2, .panel h2 { margin: 0; font-size: 18px; font-weight: 800; }
