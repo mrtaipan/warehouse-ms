@@ -1,7 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHmac, randomBytes } from 'node:crypto'
-import { encryptToken, decryptToken, signedUrl } from '../lib/shopee/client.js'
+import { encryptToken, decryptToken, shopeeEnvironment, signedUrl } from '../lib/shopee/client.js'
+
+test('Shopee connections are scoped to the selected API environment', () => {
+  assert.equal(shopeeEnvironment({ baseUrl: 'https://partner.shopeemobile.com' }), 'live')
+  assert.equal(shopeeEnvironment({ baseUrl: 'https://openplatform.sandbox.test-stable.shopee.sg' }), 'sandbox')
+})
 
 test('Shopee tokens are authenticated and encrypted', () => {
   const key = randomBytes(32).toString('hex')

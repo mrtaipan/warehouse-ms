@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { timingSafeEqual } from 'node:crypto'
 import { shopeeAdmin } from '@/lib/shopee/admin'
-import { shopeeConfig, signedUrl, shopeeRequest, encryptToken } from '@/lib/shopee/client'
+import { shopeeConfig, shopeeEnvironment, signedUrl, shopeeRequest, encryptToken } from '@/lib/shopee/client'
 import { tokenExpiresAt } from '@/lib/shopee/token-expiry.mjs'
 import { createAdminClient } from '@/utils/supabase/admin'
 
@@ -39,13 +39,14 @@ export async function GET(request) {
       accessToken: tokens.access_token, shopId }))
     stage = 'storage'
     const { error } = await createAdminClient().from('shopee_connections').upsert({
+      environment: shopeeEnvironment(config),
       shop_id: shopId, shop_name: shop.shop_name || null,
       access_token_encrypted: encryptToken(tokens.access_token, config.encryptionKey),
       refresh_token_encrypted: encryptToken(tokens.refresh_token, config.encryptionKey),
       expires_at: tokenExpiresAt(tokens.expire_in),
       refresh_state: null, refresh_attempt_id: null, refresh_started_at: null,
       connected_by: user.id, updated_at: new Date().toISOString()
-    }, { onConflict: 'shop_id' })
+    }, { onConflict: 'environment,shop_id' })
     if (error) return finish('storage_failed')
     return finish('connected')
   } catch (error) {

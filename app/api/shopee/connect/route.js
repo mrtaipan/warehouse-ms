@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { randomBytes } from 'node:crypto'
 import { shopeeAdmin } from '@/lib/shopee/admin'
-import { shopeeConfig } from '@/lib/shopee/client'
+import { shopeeConfig, shopeeEnvironment } from '@/lib/shopee/client'
 
 export const runtime = 'nodejs'
 
@@ -16,7 +16,7 @@ export async function POST(request) {
     return NextResponse.json({ error: 'Invalid origin' }, { status: 403 })
   }
   const state = randomBytes(32).toString('hex')
-  const sandbox = config.baseUrl !== 'https://partner.shopeemobile.com'
+  const sandbox = shopeeEnvironment(config) === 'sandbox'
   const url = new URL(sandbox
     ? 'https://open.sandbox.test-stable.shopee.com/auth'
     : 'https://open.shopee.com/auth')

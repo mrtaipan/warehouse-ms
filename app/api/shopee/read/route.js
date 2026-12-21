@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server'
 import { shopeeAdmin } from '@/lib/shopee/admin'
-import { shopeeConfig, shopeeConfigIssues } from '@/lib/shopee/client'
+import { shopeeConfig, shopeeConfigIssues, shopeeEnvironment } from '@/lib/shopee/client'
 import { getShopeeAccessToken } from '@/lib/shopee/tokens'
-import { isSandbox, readOrders, readStock } from '@/lib/shopee/read'
+import { readOrders, readStock } from '@/lib/shopee/read'
 import { isReadOriginAllowed, orderWindow, wibDate } from '@/lib/shopee/read-utils.mjs'
 import { createAdminClient } from '@/utils/supabase/admin'
 import { reviewerSessionValid, REVIEWER_COOKIE } from '@/lib/shopee/reviewer'
@@ -25,9 +25,9 @@ export async function GET(request) {
   try { config = shopeeConfig() } catch {
     return reply({ status: 'configuration_error', issues: shopeeConfigIssues() }, 503)
   }
-  if (!isSandbox(config)) return reply({ status: 'sandbox_required' }, 403)
   const { data, error } = await createAdminClient().from('shopee_connections')
-    .select('shop_id, shop_name').order('updated_at', { ascending: false })
+    .select('shop_id, shop_name').eq('environment', shopeeEnvironment(config))
+    .order('updated_at', { ascending: false })
   if (error) return reply({ status: 'read_failed' }, 502)
   return reply({ status: 'ok', today: wibDate(),
     shops: (data || []).map(row => ({ id: String(row.shop_id), name: row.shop_name || 'Shopee' })) })
@@ -40,7 +40,6 @@ export async function POST(request) {
   if (!isReadOriginAllowed(request.headers.get('origin'), config.redirectUrl, request.url, process.env.NODE_ENV)) {
     return reply({ status: 'unauthorized' }, 403)
   }
-  if (!isSandbox(config)) return reply({ status: 'sandbox_required' }, 403)
   const body = await request.json().catch(() => null)
   if (!body || typeof body !== 'object') return reply({ status: 'invalid_request' }, 400)
   const shopId = String(body.shopId || '')

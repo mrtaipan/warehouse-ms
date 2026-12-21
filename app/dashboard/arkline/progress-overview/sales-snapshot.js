@@ -9,7 +9,6 @@ import { aggregateOrderTrend, orderTrend, stockMatrix } from '../../../../lib/sh
 const messages = {
   unauthorized: 'Access denied. Check your session.',
   configuration_error: 'Shopee configuration is incomplete.',
-  sandbox_required: 'This preview is available for Sandbox only.',
   invalid_period: 'Check the start and end dates.',
   invalid_request: 'Invalid request.',
   reauthorize: 'Reconnect the Shopee shop to continue.',
@@ -282,7 +281,7 @@ export default function SalesSnapshot({ reviewer = false }) {
   </section>
   if (!state.shops.length) return <section className={styles.panel}>
     <h2>Sales Snapshot</h2>
-    <p>No Sandbox shop connected.</p>
+    <p>No Shopee shop connected.</p>
     {!reviewer && <Link href="/dashboard/integrations/shopee">Open Shopee Integration</Link>}
   </section>
   return <ShopPreview shop={state.shops[0]} today={state.today} />

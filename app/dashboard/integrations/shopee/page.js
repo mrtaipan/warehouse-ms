@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { shopeeAdmin } from '@/lib/shopee/admin'
-import { shopeeConfig, shopeeConfigIssues } from '@/lib/shopee/client'
+import { shopeeConfig, shopeeConfigIssues, shopeeEnvironment } from '@/lib/shopee/client'
 import { createAdminClient } from '@/utils/supabase/admin'
 import styles from './page.module.css'
 import SandboxDiagnostic from './sandbox-diagnostic'
@@ -12,9 +12,10 @@ export const dynamic = 'force-dynamic'
 export default async function ShopeePage({ searchParams }) {
   if (!await shopeeAdmin()) redirect('/login')
   let configured = false
-  try { shopeeConfig(); configured = true } catch {}
+  let environment = 'sandbox'
+  try { environment = shopeeEnvironment(shopeeConfig()); configured = true } catch {}
   const { data, error } = await createAdminClient().from('shopee_connections')
-    .select('shop_id, shop_name, expires_at').order('updated_at', { ascending: false })
+    .select('shop_id, shop_name, expires_at').eq('environment', environment).order('updated_at', { ascending: false })
   const status = (await searchParams)?.status
   const messages = { connected: 'Toko berhasil terhubung.', unauthorized: 'Sesi admin berakhir.',
     invalid_callback: 'Otorisasi tidak valid. Silakan ulangi.', connection_failed: 'Koneksi Shopee gagal. Periksa konfigurasi dan izin API.',
@@ -48,7 +49,7 @@ export default async function ShopeePage({ searchParams }) {
         {row.shop_name || 'Shopee'} · Shop ID {row.shop_id} <ConnectionCheck shopId={row.shop_id} />
       </li>)}</ul> : !error && <p>Belum ada toko terhubung.</p>}
     </section>
-    {configured && process.env.SHOPEE_API_BASE_URL !== 'https://partner.shopeemobile.com' &&
+    {configured && environment === 'sandbox' &&
       <section className={styles.panel}>
         <h2>Diagnostik Sandbox</h2>
         <SandboxDiagnostic />
