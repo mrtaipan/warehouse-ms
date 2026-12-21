@@ -25,6 +25,37 @@
 .chartPlaceholder { display: grid; min-height: 320px; place-items: center; color: #64748b; font-size: 13px; }
 .chartLoading { position: absolute; top: 12px; right: 12px; padding: 8px 12px; border: 1px solid #dbe4f0; border-radius: 8px; background: #fff; color: #475569; font-size: 12px; box-shadow: 0 2px 8px rgb(15 23 42 / 6%); pointer-events: none; }
 .chartEmpty { margin: 0; color: #64748b; font-size: 12px; text-align: center; }
+.rankingCard { min-width: 0; padding: 24px; border: 1px solid #dbe4f0; border-radius: 14px; background: #fff; }
+.rankingHeader { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
+.rankingHeader h3 { margin: 0; color: #0f172a; font-size: 20px; font-weight: 700; }
+.rankingHeader p { margin: 6px 0 0; color: #64748b; font-size: 13px; }
+.rankingHeader > span { color: #475569; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rankingProgress { margin: 16px 0 0; color: #475569; font-size: 12px; }
+.rankingEmpty { display: grid; min-height: 160px; place-items: center; color: #64748b; font-size: 13px; }
+.rankingLayout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(240px, 1fr); gap: 24px; margin-top: 24px; }
+.rankingList { display: grid; align-content: start; gap: 4px; min-width: 0; }
+.rankingRow { display: grid; grid-template-columns: 24px minmax(0, 1fr) 56px; align-items: center; gap: 12px; width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #0f172a; text-align: left; cursor: pointer; font: inherit; }
+.rankingRow:hover { background: #f8fafc; }
+.rankingSelected { border-color: #cbd5e1; background: #f8fafc; }
+.rankingRow:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
+.rankingIndex { color: #94a3b8; font-size: 12px; font-variant-numeric: tabular-nums; }
+.rankingProduct { display: grid; gap: 3px; min-width: 0; }
+.rankingProduct strong { overflow: hidden; color: #0f172a; font-size: 13px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.rankingProduct small { overflow: hidden; color: #64748b; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.rankingTrack { height: 5px; margin-top: 5px; border-radius: 99px; background: #e7edf3; }
+.rankingTrack > span { display: block; height: 100%; border-radius: inherit; background: #0f766e; }
+.rankingQuantity { color: #0f172a; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.sizePanel { align-self: start; min-width: 0; padding: 18px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; }
+.sizePanel > p { margin: 0; color: #64748b; font-size: 13px; }
+.sizeHeading { display: grid; gap: 4px; padding-bottom: 14px; border-bottom: 1px solid #e2e8f0; }
+.sizeHeading span { color: #64748b; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.sizeHeading strong { overflow-wrap: anywhere; color: #0f172a; font-size: 16px; }
+.sizeHeading small { color: #64748b; font-size: 12px; }
+.sizeRows { display: grid; max-height: 300px; overflow-y: auto; }
+.sizeRow, .sizeTotal { display: flex; justify-content: space-between; gap: 16px; padding: 11px 0; color: #334155; font-size: 13px; }
+.sizeRow + .sizeRow { border-top: 1px solid #e2e8f0; }
+.sizeRow strong, .sizeTotal strong { color: #0f172a; font-variant-numeric: tabular-nums; }
+.sizeTotal { border-top: 1px solid #cbd5e1; font-weight: 700; }
 .previewHeading { display: flex; justify-content: space-between; align-items: end; gap: 16px; }
 .previewHeading h2, .panel h2 { margin: 0; font-size: 18px; font-weight: 800; }
 .previewHeading p, .panel > p { margin: 4px 0 0; color: #526078; font-size: 13px; line-height: 1.6; }
@@ -73,6 +104,9 @@
 .table small { display: block; margin-top: 4px; }
 @media (max-width: 600px) {
   .chartCard { padding: 16px; }
+  .rankingCard { padding: 16px; }
+  .rankingHeader { flex-wrap: wrap; }
+  .rankingLayout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .chartControls, .chartDates { align-items: stretch; flex-direction: column; }
   .metricToggle { width: fit-content; max-width: 100%; }
   .chartDates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }

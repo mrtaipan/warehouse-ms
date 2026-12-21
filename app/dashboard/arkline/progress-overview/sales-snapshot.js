@@ -67,6 +67,44 @@ function startForPeriod(today, period) {
   return date.toISOString().slice(0, 10)
 }
 
+function ProductRanking({ products = [], totalProducts = 0, missingItemOrders = 0, busy }) {
+  const [selectedSku, setSelectedSku] = useState('')
+  const selected = products.find(product => product.sku === selectedSku) || null
+  const maximum = Math.max(1, ...products.map(product => Number(product.quantity) || 0))
+  const format = value => new Intl.NumberFormat('en-US').format(value)
+
+  return <section className={styles.rankingCard} aria-label="Products sold by SKU">
+    <div className={styles.rankingHeader}>
+      <div><h3>Top Selling Products</h3><p>Units sold by SKU · select a product to see sizes</p></div>
+      <span>{totalProducts ? `${format(totalProducts)} SKUs` : '—'}</span>
+    </div>
+    {missingItemOrders > 0 && <p className={styles.rankingProgress} role="status">
+      Loading item details for {format(missingItemOrders)} cached orders. Rankings will update as they arrive.
+    </p>}
+    {!products.length ? <div className={styles.rankingEmpty}>{busy || missingItemOrders ? 'Loading product sales…' : 'No products sold in this period.'}</div>
+      : <div className={styles.rankingLayout}>
+        <div className={styles.rankingList} role="group" aria-label="SKU ranking">
+          {products.map((product, index) => <button key={`${product.sku}-${product.name}`} type="button"
+            className={`${styles.rankingRow} ${selected === product ? styles.rankingSelected : ''}`}
+            aria-pressed={selected === product} onClick={() => setSelectedSku(product.sku)}>
+            <span className={styles.rankingIndex}>{index + 1}</span>
+            <span className={styles.rankingProduct}><strong>{product.sku}</strong><small>{product.name}</small>
+              <span className={styles.rankingTrack}><span style={{ width: `${Math.max(1, 100 * product.quantity / maximum)}%` }} /></span></span>
+            <span className={styles.rankingQuantity}>{format(product.quantity)}</span>
+          </button>)}
+        </div>
+        <div className={styles.sizePanel}>
+          {selected ? <><div className={styles.sizeHeading}><span>Size breakdown</span><strong>{selected.sku}</strong><small>{selected.name}</small></div>
+            <div className={styles.sizeRows}>{selected.sizes.map(row => <div key={row.size} className={styles.sizeRow}>
+              <span>{row.size}</span><strong>{format(row.quantity)}</strong>
+            </div>)}</div>
+            <div className={styles.sizeTotal}><span>Total units</span><strong>{format(selected.quantity)}</strong></div>
+          </> : <p>Select a SKU to view its size breakdown.</p>}
+        </div>
+      </div>}
+  </section>
+}
+
 function OrdersPreview({ shopId, today }) {
   const [period, setPeriod] = useState('monthly')
   const [from, setFrom] = useState(() => startForPeriod(today, 'monthly'))
@@ -114,7 +152,7 @@ function OrdersPreview({ shopId, today }) {
       let completed = 0
       let pagesSynced = 0
       let stopped = false
-      setResult({ days: snapshot.days, complete: windowCount === 0,
+      setResult({ ...snapshot, complete: windowCount === 0,
         completed, windowCount, pagesSynced })
 
       async function syncRange(chunk, timeRangeField) {
@@ -135,7 +173,7 @@ function OrdersPreview({ shopId, today }) {
         if (signal?.aborted || stopped) return
         completed += 1
         const current = await orderCacheRequest({ shopId, ...range }, signal)
-        if (!signal?.aborted && !stopped) setResult({ days: current.days,
+        if (!signal?.aborted && !stopped) setResult({ ...current,
           complete: false, completed, windowCount, pagesSynced })
       }
 
@@ -163,8 +201,22 @@ function OrdersPreview({ shopId, today }) {
       }
       const final = await orderCacheRequest({ shopId, ...range }, signal)
       if (!signal?.aborted) {
-        setResult({ days: final.days, complete: final.days.every(day => day.covered),
+        setResult({ ...final, complete: final.days.every(day => day.covered),
           completed: windowCount, windowCount, pagesSynced })
+      }
+      let remaining = Number(final.missingItemOrders) || 0
+      let enriched = 0
+      while (remaining > 0 && !signal?.aborted) {
+        const batch = await orderCacheRequest({ action: 'enrich-items', shopId, ...range }, signal)
+        if (!batch.processed) break
+        enriched += batch.processed
+        remaining = Math.max(0, remaining - batch.processed)
+        if (enriched % 250 === 0 || !batch.hasMore || remaining === 0) {
+          const current = await orderCacheRequest({ shopId, ...range }, signal)
+          remaining = Number(current.missingItemOrders) || 0
+          if (!signal?.aborted) setResult({ ...current, complete: current.days.every(day => day.covered),
+            completed: windowCount, windowCount, pagesSynced })
+        }
       }
     } catch (err) {
       if (!signal?.aborted) setError(err.message)
@@ -200,7 +252,7 @@ function OrdersPreview({ shopId, today }) {
   const metricLabel = metric === 'orders' ? 'Orders' : 'Products Sold'
   const total = values.reduce((sum, value) => sum + value, 0)
 
-  return <section className={styles.chartCard} aria-label="Shopee sales trend">
+  return <><section className={styles.chartCard} aria-label="Shopee sales trend">
     <div className={styles.chartControls}>
       <div className={styles.metricToggle} role="group" aria-label="Chart metric">
         <button type="button" className={metric === 'orders' ? styles.metricActive : ''} aria-pressed={metric === 'orders'} onClick={() => { setMetric('orders'); setHover(null) }}>Orders</button>
@@ -248,6 +300,9 @@ function OrdersPreview({ shopId, today }) {
     </div>
     {result && !busy && !error && total === 0 && <p className={styles.chartEmpty}>No {metric === 'orders' ? 'orders' : 'products sold'} in this period.</p>}
   </section>
+    {result && <ProductRanking products={result.products} totalProducts={result.totalProducts}
+      missingItemOrders={result.missingItemOrders} busy={busy} />}
+  </>
 }
 
 function StockPreview({ shopId }) {

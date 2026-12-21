@@ -31,6 +31,27 @@ test('order cache returns covered daily totals and excludes cancelled and unpaid
       select public.shopee_mark_orders_synced('live','123','2026-12-17 00:00:00+00');`)
     const synced = await db.query(`select orders_synced_until from public.shopee_connections`)
     assert.equal(synced.rows[0].orders_synced_until.toISOString(), '2026-12-18T00:00:00.000Z')
+
+    const itemMigration = await readFile(new URL('../supabase/20261221083323_shopee_order_items.sql', import.meta.url), 'utf8')
+    await db.exec(itemMigration)
+    const skuMigration = await readFile(new URL('../supabase/20261221084400_shopee_ranking_by_sku.sql', import.meta.url), 'utf8')
+    await db.exec(skuMigration)
+    await db.exec(`update public.shopee_order_cache set items =
+      '[{"itemSku":"HOODIE","name":"Hoodie","size":"L","quantity":2},
+        {"itemSku":"HOODIE","name":"Hoodie","size":"XL","quantity":1}]'::jsonb
+      where order_sn = 'A';
+      insert into public.shopee_order_cache
+        (environment, shop_id, order_sn, created_at, status, quantity, items)
+      values ('live','123','D','2026-12-18 02:00:00+00','COMPLETED',1,
+        '[{"itemSku":"HOODIE","name":"Hoodie renamed","size":"XL","quantity":1}]'::jsonb);`)
+    const ranking = await db.query(`select public.shopee_order_product_ranking(
+      'live','123','2026-12-18','2026-12-19') as result`)
+    assert.equal(ranking.rows[0].result.totalProducts, 1)
+    assert.equal(ranking.rows[0].result.missingItemOrders, 0)
+    assert.deepEqual(ranking.rows[0].result.products[0].sizes, [
+      { size: 'L', quantity: 2 }, { size: 'XL', quantity: 2 }
+    ])
+    assert.equal(ranking.rows[0].result.products[0].quantity, 4)
   } finally {
     await db.close()
   }

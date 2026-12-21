@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { shopeeAdmin } from '@/lib/shopee/admin'
 import { shopeeConfig, shopeeEnvironment } from '@/lib/shopee/client'
 import { getShopeeAccessToken } from '@/lib/shopee/tokens'
-import { readOrders } from '@/lib/shopee/read'
+import { readOrderDetails, readOrders } from '@/lib/shopee/read'
 import { dateStartWib, isReadOriginAllowed, orderWindow, wibDate } from '@/lib/shopee/read-utils.mjs'
 import { dateRangeDays } from '@/lib/shopee/order-cache-utils.mjs'
 import { createAdminClient } from '@/utils/supabase/admin'
@@ -31,6 +31,27 @@ async function connectedShop(db, environment, shopId) {
   return !error && !!data
 }
 
+function orderItems(order) {
+  return order.items.map(item => ({
+    itemId: item.itemId, name: item.name, itemSku: item.itemSku,
+    modelSku: item.modelSku, modelName: item.modelName, size: item.size,
+    quantity: Number.isFinite(item.quantity) && item.quantity > 0
+      ? Math.min(2147483647, Math.floor(item.quantity)) : 0
+  }))
+}
+
+function orderCacheRow(order, environment, shopId, now) {
+  const items = orderItems(order)
+  return {
+    environment, shop_id: shopId, order_sn: order.orderSn,
+    created_at: Number.isFinite(order.createdAt)
+      ? new Date(order.createdAt * 1000).toISOString() : null,
+    status: order.status,
+    quantity: Math.min(2147483647, items.reduce((sum, item) => sum + item.quantity, 0)),
+    items, cached_at: now
+  }
+}
+
 export async function GET(request) {
   if (!await allowed(request)) return reply({ status: 'unauthorized' }, 403)
   let config
@@ -43,11 +64,15 @@ export async function GET(request) {
   const db = createAdminClient()
   const environment = shopeeEnvironment(config)
   if (!await connectedShop(db, environment, shopId)) return reply({ status: 'shop_unavailable' }, 404)
-  const { data, error } = await db.rpc('shopee_order_cache_snapshot', {
-    p_environment: environment, p_shop_id: shopId, p_from: from, p_to: to
-  })
-  if (error || !data || !Array.isArray(data.days)) return reply({ status: 'cache_unavailable' }, 502)
-  return reply({ status: 'ok', days: data.days, lastSyncedAt: data.lastSyncedAt })
+  const args = { p_environment: environment, p_shop_id: shopId, p_from: from, p_to: to }
+  const [snapshot, ranking] = await Promise.all([
+    db.rpc('shopee_order_cache_snapshot', args),
+    db.rpc('shopee_order_product_ranking', args)
+  ])
+  if (snapshot.error || ranking.error || !Array.isArray(snapshot.data?.days) ||
+    !Array.isArray(ranking.data?.products)) return reply({ status: 'cache_unavailable' }, 502)
+  return reply({ status: 'ok', days: snapshot.data.days,
+    lastSyncedAt: snapshot.data.lastSyncedAt, ...ranking.data })
 }
 
 export async function POST(request) {
@@ -63,6 +88,40 @@ export async function POST(request) {
   const environment = shopeeEnvironment(config)
   const db = createAdminClient()
   if (!await connectedShop(db, environment, shopId)) return reply({ status: 'shop_unavailable' }, 404)
+
+  if (body.action === 'enrich-items') {
+    if (!validRange(body.from, body.to)) return reply({ status: 'invalid_period' }, 400)
+    const from = new Date(dateStartWib(body.from) * 1000).toISOString()
+    const to = new Date((dateStartWib(body.to) + 86400) * 1000).toISOString()
+    const { data: missing, error: queryError } = await db.from('shopee_order_cache')
+      .select('order_sn').eq('environment', environment).eq('shop_id', shopId)
+      .is('items', null).neq('status', 'CANCELLED').neq('status', 'UNPAID')
+      .gte('created_at', from).lt('created_at', to)
+      .order('created_at', { ascending: true }).limit(50)
+    if (queryError) return reply({ status: 'cache_unavailable' }, 502)
+    if (!missing?.length) return reply({ status: 'ok', processed: 0, hasMore: false })
+    try {
+      const accessToken = await getShopeeAccessToken(shopId)
+      const ids = missing.map(row => row.order_sn)
+      const details = await readOrderDetails(config, { shopId, accessToken }, ids)
+      const now = new Date().toISOString()
+      const rows = details.map(order => ['CANCELLED', 'UNPAID'].includes(order.status)
+        ? { environment, shop_id: shopId, order_sn: order.orderSn,
+          created_at: null, status: order.status, quantity: 0, items: [], cached_at: now }
+        : orderCacheRow(order, environment, shopId, now))
+      if (rows.some(row => !row.created_at && !['CANCELLED', 'UNPAID'].includes(row.status))) {
+        return reply({ status: 'incomplete_orders' }, 502)
+      }
+      const { error } = await db.from('shopee_order_cache').upsert(rows, {
+        onConflict: 'environment,shop_id,order_sn'
+      })
+      return error ? reply({ status: 'cache_unavailable' }, 502)
+        : reply({ status: 'ok', processed: rows.length, hasMore: missing.length === 50 })
+    } catch (error) {
+      if (error?.message === 'Shopee reauthorization required') return reply({ status: 'reauthorize' }, 409)
+      return reply({ status: 'read_failed', ...(error?.shopeeCode ? { code: error.shopeeCode } : {}) }, 502)
+    }
+  }
 
   if (body.action === 'finish-update') {
     const asOf = body.asOf
@@ -94,16 +153,10 @@ export async function POST(request) {
     const now = new Date().toISOString()
     const rows = [
       ...data.orders.filter(order => Number.isFinite(order.createdAt) && order.status)
-        .map(order => ({
-          environment, shop_id: shopId, order_sn: order.orderSn,
-          created_at: new Date(order.createdAt * 1000).toISOString(), status: order.status,
-          quantity: Math.min(2147483647, order.items.reduce((sum, item) =>
-            sum + (Number.isFinite(item.quantity) && item.quantity > 0 ? item.quantity : 0), 0)),
-          cached_at: now
-        })),
+        .map(order => orderCacheRow(order, environment, shopId, now)),
       ...data.excluded.filter(order => order.orderSn && order.status).map(order => ({
         environment, shop_id: shopId, order_sn: order.orderSn,
-        created_at: null, status: order.status, quantity: 0, cached_at: now
+        created_at: null, status: order.status, quantity: 0, items: [], cached_at: now
       }))
     ]
     if (rows.length) {

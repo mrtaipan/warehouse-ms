@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { aggregateOrderTrend, orderWindow, wibDate, dateStartWib, orderView, orderTrend, stockView, stockMatrix, isReadOriginAllowed } from '../lib/shopee/read-utils.mjs'
-import { isSandbox, readOrders, readStock } from '../lib/shopee/read.js'
+import { aggregateOrderTrend, orderItemSize, orderWindow, wibDate, dateStartWib, orderView, orderTrend, stockView, stockMatrix, isReadOriginAllowed } from '../lib/shopee/read-utils.mjs'
+import { isSandbox, readOrderDetails, readOrders, readStock } from '../lib/shopee/read.js'
 import { dateChunks, dateRangeDays, updateStartDate } from '../lib/shopee/order-cache-utils.mjs'
 
 const config = { partnerId: '123', partnerKey: 'test-key', baseUrl: 'https://openplatform.sandbox.test-stable.shopee.sg' }
@@ -51,6 +51,13 @@ test('views retain only order and stock fields needed for preview', () => {
   } }).available, 0)
   assert.equal(isSandbox(config), true)
   assert.equal(isSandbox({ baseUrl: 'https://partner.shopeemobile.com' }), false)
+})
+
+test('order size uses a known size token and keeps unfamiliar variations visible', () => {
+  assert.equal(orderItemSize('Black / XL'), 'XL')
+  assert.equal(orderItemSize('Dark Grey, 3XL'), '3XL')
+  assert.equal(orderItemSize('Black'), 'Black')
+  assert.equal(orderItemSize(''), 'Size unavailable')
 })
 
 test('order trend counts orders and purchased units by WIB day, including zero days', () => {
@@ -117,6 +124,27 @@ test('orders use only signed GETs, fetch details, and return the next cursor', a
   assert.equal(result.orders[0].total, 50)
   assert.ok(!JSON.stringify(result).includes('private'))
   assert.equal(Number(calls[0].searchParams.get('time_to')) - Number(calls[0].searchParams.get('time_from')), 15 * 86400 - 1)
+})
+
+test('cached order enrichment reads SKU, variation size and units in one detail batch', async t => {
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const parsed = new URL(url)
+    assert.equal(options.method, 'GET')
+    assert.equal(parsed.pathname, '/api/v2/order/get_order_detail')
+    assert.equal(parsed.searchParams.get('order_sn_list'), 'A,B')
+    assert.equal(parsed.searchParams.get('response_optional_fields'), 'item_list')
+    return response({ order_list: ['A', 'B'].map(order_sn => ({
+      order_sn, order_status: 'COMPLETED', create_time: Math.floor(Date.now() / 1000),
+      item_list: [{ item_id: 123, item_name: 'Hoodie', item_sku: 'ARK-1',
+        model_sku: 'ARK-1-XL', model_name: 'Black / XL', model_quantity_purchased: 2 }]
+    })) })
+  })
+  const orders = await readOrderDetails(config, shop, ['A', 'B'])
+  assert.equal(orders.length, 2)
+  assert.deepEqual(orders[0].items[0], {
+    name: 'Hoodie', itemSku: 'ARK-1', itemId: 123, modelId: null,
+    modelSku: 'ARK-1-XL', modelName: 'Black / XL', size: 'XL', quantity: 2
+  })
 })
 
 test('order read skips cancelled and unpaid entries and batches detail requests', async t => {
