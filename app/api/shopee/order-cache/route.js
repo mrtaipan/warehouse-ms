@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { shopeeAdmin } from '@/lib/shopee/admin'
+import { shopeeFinanceReader } from '@/lib/shopee/admin'
 import { shopeeConfig, shopeeEnvironment } from '@/lib/shopee/client'
 import { getShopeeAccessToken } from '@/lib/shopee/tokens'
 import { readOrderDetails, readOrders } from '@/lib/shopee/read'
@@ -22,7 +22,7 @@ const validRange = (from, to) => dateStartWib(from) !== null &&
 
 async function allowed(request) {
   if (reviewerSessionValid(request.cookies.get(REVIEWER_COOKIE)?.value)) return true
-  return Boolean(await shopeeAdmin())
+  return Boolean(await shopeeFinanceReader())
 }
 
 async function connectedShop(db, environment, shopId) {

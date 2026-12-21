@@ -18,6 +18,12 @@ export default function ArklineFinancialManagementLayout({ children }) {
       enabled: access.financialManagementPaymentSubmissionView,
     },
     {
+      href: '/dashboard/arkline/financial-management/sales-revenue',
+      label: 'Sales Revenue',
+      exact: false,
+      enabled: access.financialReporting,
+    },
+    {
       href: '/dashboard/arkline/financial-management/live-reporting',
       label: 'Live Reporting',
       exact: false,
