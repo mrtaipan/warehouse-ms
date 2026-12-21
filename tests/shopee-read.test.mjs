@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { aggregateOrderTrend, orderWindow, wibDate, dateStartWib, orderView, orderTrend, stockView, stockMatrix, isReadOriginAllowed } from '../lib/shopee/read-utils.mjs'
 import { isSandbox, readOrders, readStock } from '../lib/shopee/read.js'
+import { dateChunks, dateRangeDays, updateStartDate } from '../lib/shopee/order-cache-utils.mjs'
 
 const config = { partnerId: '123', partnerKey: 'test-key', baseUrl: 'https://openplatform.sandbox.test-stable.shopee.sg' }
 const shop = { shopId: '456', accessToken: 'test-token' }
@@ -83,6 +84,17 @@ test('sales trend groups daily values into months and years while preserving tot
   ])
 })
 
+test('order cache splits only missing days into bounded sync ranges', () => {
+  const days = dateRangeDays('2026-12-01', '2026-12-06')
+    .map((day, index) => ({ ...day, covered: index === 2 }))
+  assert.deepEqual(dateChunks(days, day => !day.covered, 2), [
+    { from: '2026-12-01', to: '2026-12-02' },
+    { from: '2026-12-04', to: '2026-12-05' },
+    { from: '2026-12-06', to: '2026-12-06' }
+  ])
+  assert.equal(updateStartDate('2026-12-18T07:00:00Z'), '2026-12-17')
+})
+
 test('orders use only signed GETs, fetch details, and return the next cursor', async t => {
   const calls = []
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -135,6 +147,20 @@ test('order read skips cancelled and unpaid entries and batches detail requests'
   assert.equal(detailBatches.flat().length, 98)
   assert.equal(result.orders.length, 97)
   assert.ok(result.orders.every(order => order.status === 'COMPLETED'))
+})
+
+test('order update sync queries changed orders by update time', async t => {
+  t.mock.method(globalThis, 'fetch', async url => {
+    const parsed = new URL(url)
+    assert.equal(parsed.searchParams.get('time_range_field'), 'update_time')
+    return response({ order_list: [{ order_sn: 'C', order_status: 'CANCELLED' }], more: false })
+  })
+  const today = wibDate()
+  const result = await readOrders(config, shop, {
+    from: today, to: today, timeRangeField: 'update_time'
+  })
+  assert.deepEqual(result.orders, [])
+  assert.deepEqual(result.excluded, [{ orderSn: 'C', status: 'CANCELLED' }])
 })
 
 test('stock reads item and variant stock without any write endpoint', async t => {

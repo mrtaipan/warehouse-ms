@@ -61,7 +61,8 @@ export async function POST(request) {
     const shop = { shopId, accessToken }
     const result = body.kind === 'orders'
       ? await readOrders(config, shop, body) : await readStock(config, shop, body.offset)
-    return reply({ status: 'ok', ...result })
+    const { excluded, ...visible } = result
+    return reply({ status: 'ok', ...visible })
   } catch (error) {
     if (error?.message === 'Shopee reauthorization required') return reply({ status: 'reauthorize' }, 409)
     return reply({ status: 'read_failed', ...(error?.shopeeCode ? { code: error.shopeeCode } : {}) }, 502)

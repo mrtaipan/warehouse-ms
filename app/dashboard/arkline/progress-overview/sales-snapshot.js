@@ -4,7 +4,8 @@ import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import styles from './sales-snapshot.module.css'
 import inventoryStyles from './progress-overview.module.css'
-import { aggregateOrderTrend, orderTrend, stockMatrix } from '../../../../lib/shopee/read-utils.mjs'
+import { aggregateOrderTrend, stockMatrix } from '../../../../lib/shopee/read-utils.mjs'
+import { dateChunks, dateRangeDays, updateStartDate } from '../../../../lib/shopee/order-cache-utils.mjs'
 
 const messages = {
   unauthorized: 'Access denied. Check your session.',
@@ -12,6 +13,9 @@ const messages = {
   invalid_period: 'Check the start and end dates.',
   invalid_request: 'Invalid request.',
   reauthorize: 'Reconnect the Shopee shop to continue.',
+  cache_unavailable: 'Order cache is unavailable. Try again.',
+  shop_unavailable: 'The Shopee shop is no longer connected.',
+  incomplete_orders: 'Shopee returned incomplete order details. Try again.',
   read_failed: 'Unable to load Shopee data. Try again.'
 }
 
@@ -21,6 +25,24 @@ async function readData(body, signal) {
     response = await fetch('/api/shopee/read', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal
     })
+    data = await response.json()
+  } catch {
+    throw new Error('Unable to reach the server. Try again.')
+  }
+  if (!response.ok || data.status !== 'ok') {
+    throw new Error((messages[data.status] || messages.read_failed) + (data.code ? ' · ' + data.code : ''))
+  }
+  return data
+}
+
+async function orderCacheRequest(body, signal) {
+  const params = body.action ? '' : `?${new URLSearchParams(body)}`
+  let response, data
+  try {
+    response = await fetch(`/api/shopee/order-cache${params}`, body.action
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body), signal }
+      : { cache: 'no-store', signal })
     data = await response.json()
   } catch {
     throw new Error('Unable to reach the server. Try again.')
@@ -55,7 +77,7 @@ function OrdersPreview({ shopId, today }) {
   const [error, setError] = useState('')
   const [hover, setHover] = useState(null)
   const chartRef = useRef(null)
-  const cachedRange = useRef(null)
+  const refreshOnOpen = useRef(true)
   const [width, setWidth] = useState(900)
 
   useEffect(() => {
@@ -71,56 +93,79 @@ function OrdersPreview({ shopId, today }) {
   const load = useCallback(async (range, signal) => {
     setBusy(true)
     setError('')
-    setHover(null)
-    const cached = cachedRange.current
-    if (cached && Date.now() - cached.loadedAt < 5 * 60 * 1000 &&
-      range.from >= cached.from && range.to <= cached.to) {
-      setResult({ days: orderTrend(cached.orders, range.from, range.to),
-        incomplete: cached.incomplete, complete: true })
-      setBusy(false)
-      return
-    }
     setResult(null)
+    setHover(null)
     try {
       const start = Date.parse(`${range.from}T00:00:00Z`)
       const end = Date.parse(`${range.to}T00:00:00Z`)
       if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || range.to > today) {
         throw new Error(messages.invalid_period)
       }
-      const windowCount = Math.ceil((Math.floor((end - start) / 86400000) + 1) / 15)
-      const orders = []
-      let incomplete = 0
-      let pages = 0
-      let nextWindow = 0
+      const opening = refreshOnOpen.current
+      const asOf = Math.floor(Date.now() / 1000)
+      const snapshot = await orderCacheRequest({ shopId, ...range }, signal)
+      if (signal?.aborted) return
+      const missing = dateChunks(snapshot.days, day => !day.covered)
+      const lastSyncedAt = snapshot.lastSyncedAt
+      const updateFrom = opening && lastSyncedAt ? updateStartDate(lastSyncedAt) : null
+      const updates = updateFrom && updateFrom <= today
+        ? dateChunks(dateRangeDays(updateFrom, today), () => true) : []
+      const windowCount = missing.length + updates.length
       let completed = 0
+      let pagesSynced = 0
       let stopped = false
-      async function worker() {
-        try {
-          while (nextWindow < windowCount && !signal?.aborted && !stopped) {
-            const windowIndex = nextWindow++
-            let page = { window: windowIndex, cursor: '' }
-            do {
-              const data = await readData({ kind: 'orders', shopId, ...range, page }, signal)
-              if (signal?.aborted || stopped) return
-              orders.push(...data.orders)
-              incomplete += data.incomplete || 0
-              if (++pages > 200) throw new Error('Too many orders to display. Choose a shorter date range.')
-              page = data.next?.window === windowIndex ? data.next : null
-            } while (page && !signal?.aborted && !stopped)
-            if (signal?.aborted || stopped) return
-            completed += 1
-            setResult({ days: orderTrend(orders, range.from, range.to), incomplete,
-              complete: false, completed, windowCount })
+      setResult({ days: snapshot.days, complete: windowCount === 0,
+        completed, windowCount, pagesSynced })
+
+      async function syncRange(chunk, timeRangeField) {
+        let page = { window: 0, cursor: '', asOf }
+        let pages = 0
+        do {
+          const data = await orderCacheRequest({ action: 'page', shopId,
+            ...chunk, timeRangeField, page }, signal)
+          if (signal?.aborted || stopped) return
+          page = data.next
+          pagesSynced += 1
+          if (pagesSynced === 1 || pagesSynced % 5 === 0) {
+            setResult(previous => previous ? { ...previous, pagesSynced } : previous)
           }
+          if (page && page.window !== 0) throw new Error('Invalid Shopee pagination.')
+          if (++pages > 1000) throw new Error('Too many orders to sync. Choose a shorter date range.')
+        } while (page && !signal?.aborted && !stopped)
+        if (signal?.aborted || stopped) return
+        completed += 1
+        const current = await orderCacheRequest({ shopId, ...range }, signal)
+        if (!signal?.aborted && !stopped) setResult({ days: current.days,
+          complete: false, completed, windowCount, pagesSynced })
+      }
+
+      async function syncChunks(chunks, timeRangeField) {
+        let nextWindow = 0
+        try {
+          await Promise.all(Array.from({ length: Math.min(2, chunks.length) }, async () => {
+            while (nextWindow < chunks.length && !signal?.aborted && !stopped) {
+              await syncRange(chunks[nextWindow++], timeRangeField)
+            }
+          }))
         } catch (error) {
           stopped = true
           throw error
         }
       }
-      await Promise.all(Array.from({ length: Math.min(2, windowCount) }, worker))
+
+      await syncChunks(missing, 'create_time')
       if (signal?.aborted) return
-      cachedRange.current = { ...range, orders, incomplete, loadedAt: Date.now() }
-      setResult({ days: orderTrend(orders, range.from, range.to), incomplete, complete: true })
+      await syncChunks(updates, 'update_time')
+      if (signal?.aborted) return
+      if (opening) {
+        await orderCacheRequest({ action: 'finish-update', shopId, asOf }, signal)
+        refreshOnOpen.current = false
+      }
+      const final = await orderCacheRequest({ shopId, ...range }, signal)
+      if (!signal?.aborted) {
+        setResult({ days: final.days, complete: final.days.every(day => day.covered),
+          completed: windowCount, windowCount, pagesSynced })
+      }
     } catch (err) {
       if (!signal?.aborted) setError(err.message)
     } finally {
@@ -175,11 +220,10 @@ function OrdersPreview({ shopId, today }) {
         <label>To<input type="date" value={to} min={from} max={today} onChange={event => setTo(event.target.value)} required /></label>
       </div>
     </div>
-    <div className={styles.chartSummary}><strong>{result ? format(total) : '—'}</strong><span>{metricLabel} · {dateLabel(from)}–{dateLabel(to)} · WIB · Excludes cancelled and unpaid orders{result && !result.complete ? ` · Loading ${result.completed}/${result.windowCount} time windows` : ''}</span></div>
+    <div className={styles.chartSummary}><strong>{result ? format(total) : '—'}</strong><span>{metricLabel} · {dateLabel(from)}–{dateLabel(to)} · WIB · Excludes cancelled and unpaid orders{busy && result && !result.complete ? ` · Syncing ${result.completed}/${result.windowCount} time windows · ${result.pagesSynced} pages` : ''}{error && result ? ' · Cached data' : ''}</span></div>
     {error && <p className={styles.error} role="alert">{error}</p>}
-    {!!result?.incomplete && <p className={styles.error}>{result.incomplete} order details are unavailable; the chart may be incomplete.</p>}
     <div ref={chartRef} className={styles.chartViewport} aria-busy={busy}>
-      {result && !error ? <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img"
+      {result ? <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img"
         aria-label={`${metricLabel} ${period} trend, total ${format(total)} from ${from} to ${to}`}
         onPointerMove={event => {
           const rect = event.currentTarget.getBoundingClientRect()
@@ -197,7 +241,7 @@ function OrdersPreview({ shopId, today }) {
         {hover !== null && <><line x1={x(hover)} x2={x(hover)} y1={plot.top} y2={y(0)} className={styles.chartCrosshair} />
           <circle cx={x(hover)} cy={y(values[hover])} r="5" className={styles.chartPoint} /></>}
       </svg> : <div className={styles.chartPlaceholder}>{busy ? 'Loading Shopee data…' : error ? 'Chart unavailable.' : 'No data yet.'}</div>}
-      {hover !== null && !busy && !error && points[hover] && <div className={styles.chartTooltip} style={{ left: Math.min(x(hover), width - 160), top: Math.max(14, y(values[hover]) - 68) }} role="tooltip">
+      {hover !== null && !busy && points[hover] && <div className={styles.chartTooltip} style={{ left: Math.min(x(hover), width - 160), top: Math.max(14, y(values[hover]) - 68) }} role="tooltip">
         <strong>{pointLabel(points[hover].date)}</strong><span>{metricLabel}: {format(values[hover])}</span>
       </div>}
       {busy && result && <div className={styles.chartLoading}>Loading order data…</div>}
