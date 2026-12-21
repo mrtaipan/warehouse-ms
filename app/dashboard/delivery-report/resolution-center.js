@@ -2783,10 +2783,10 @@ export default function ResolutionCenter({ lockedGroup: lockedGroupProp = '' }) 
             />
           </section>
 
-          <Modal open={issueFormOpen} title={editingIssueId ? 'Edit Issue' : 'Input New Issue'} hideHeader={!editingIssueId} className={`${styles.issueEntryModal} ${styles.returnWizardModal}`} portal onClose={() => { if (!busy) setIssueFormOpen(false) }}>
-            <StatusMessage status={status} />
+          <Modal open={issueFormOpen} title={editingIssueId ? 'Edit Issue' : 'Input New Issue'} hideHeader={!editingIssueId} className={`${styles.issueEntryModal} ${styles.returnWizardModal} ${!editingIssueId ? styles.issueEntryNoHeader : ''}`} portal onClose={() => { if (!busy) setIssueFormOpen(false) }}>
             <article className={styles.formPanel}>
               <div className={styles.panelBody}>
+                <StatusMessage status={status} />
                 <section className={styles.issueFormSection}>
                   <h3>Case Routing</h3>
                   <div className={styles.resolutionChoiceRow}>
