@@ -5154,6 +5154,7 @@ export default function StorageOverviewPage() {
 
   function openTakeModal(entry) {
     if (!canTakeStorageItem) return
+    if (getLocationStorageGroup(entry?.location) === 'ARKLINE') return
     const sourceEntries = getStorageSourceEntries(entry)
     setTakeModalEntry({
       ...entry,
@@ -5222,6 +5223,7 @@ export default function StorageOverviewPage() {
 
   function openEditModal(entry) {
     if (!canEditStorageItem) return
+    if (getLocationStorageGroup(entry?.location) === 'ARKLINE' && !storageAccess.isAdmin) return
     const sourceEntries = getStorageSourceEntries(entry)
     setEditModalEntry({
       ...entry,
@@ -6012,6 +6014,12 @@ export default function StorageOverviewPage() {
     const sourceEntries = getStorageSourceEntries(takeModalEntry)
     const currentQty = sourceEntries.reduce((total, entry) => total + Number(entry.qty || 0), 0)
     const takeQty = takeForm.takeOutAll ? currentQty : Number(takeForm.qty || 0)
+    if (getLocationStorageGroup(takeModalEntry.location) === 'ARKLINE' ||
+      sourceEntries.some((entry) => getLocationStorageGroup(entry.location) === 'ARKLINE')) {
+      setTakeModalError('Take out is not available for Arkline. Use Stock Opname for stock corrections.')
+      setTaking(false)
+      return
+    }
 
     if (!canTakeStorageItem) {
       setTakeModalError('Take out is not available for this role.')
@@ -6124,6 +6132,7 @@ export default function StorageOverviewPage() {
     event.preventDefault()
 
     if (!canEditStorageItem) return
+    if (getLocationStorageGroup(editModalEntry?.location) === 'ARKLINE' && !storageAccess.isAdmin) return
 
     if (!editModalEntry) {
       return
@@ -7805,7 +7814,7 @@ export default function StorageOverviewPage() {
                         {canShowStorageLocationActions ? (
                           <td style={{ ...styles.td, ...styles.actionTd }}>
                             <div style={styles.actionGroup}>
-                                {canEditStorageItem ? (
+                                {canEditStorageItem && (getLocationStorageGroup(entry.location) !== 'ARKLINE' || storageAccess.isAdmin) ? (
                                   <button
                                     type="button"
                                     onClick={() => openEditModal(entry)}
@@ -7819,7 +7828,7 @@ export default function StorageOverviewPage() {
                                     </svg>
                                   </button>
                                 ) : null}
-                                {canTakeStorageItem ? (
+                                {canTakeStorageItem && getLocationStorageGroup(entry.location) !== 'ARKLINE' ? (
                                   <button
                                     type="button"
                                     onClick={() => openTakeModal(entry)}
