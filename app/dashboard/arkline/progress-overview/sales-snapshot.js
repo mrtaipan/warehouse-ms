@@ -137,6 +137,8 @@ function ProductRanking({ products = [], totalProducts = 0, totalUnits, missingI
   const otherUnits = other.reduce((sum, product) => sum + Number(product.quantity || 0), 0)
   const percent = quantity => complete && units > 0
     ? `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(100 * quantity / units)}%` : '—'
+  const sizePercent = (quantity, productTotal) => Number(productTotal) > 0
+    ? `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(100 * Number(quantity || 0) / Number(productTotal))}%` : '—'
 
   function productRow(product, index) {
     return <button key={product.sku} type="button"
@@ -170,7 +172,7 @@ function ProductRanking({ products = [], totalProducts = 0, totalUnits, missingI
         <div className={styles.sizePanel}>
           {selected ? <><div className={styles.sizeHeading}><span>Size breakdown</span><strong>{selected.name}</strong><small>{selected.sku}</small></div>
             <div className={styles.sizeRows}>{(selected.sizes || []).map(row => <div key={row.size} className={styles.sizeRow}>
-              <span>{row.size}</span><strong>{format(row.quantity)}</strong>
+              <span>{row.size}</span><strong>{format(row.quantity)} <small>({sizePercent(row.quantity, selected.quantity)})</small></strong>
             </div>)}</div>
             <div className={styles.sizeTotal}><span>Total units</span><strong>{format(selected.quantity)}</strong></div>
           </> : <p>Select a product to view its size breakdown.</p>}

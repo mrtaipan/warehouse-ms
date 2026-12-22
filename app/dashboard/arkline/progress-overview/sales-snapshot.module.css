@@ -74,6 +74,7 @@
 .sizeRow, .sizeTotal { display: flex; justify-content: space-between; gap: 16px; padding: 11px 0; color: #334155; font-size: 13px; }
 .sizeRow + .sizeRow { border-top: 1px solid #e2e8f0; }
 .sizeRow strong, .sizeTotal strong { color: #0f172a; font-variant-numeric: tabular-nums; }
+.sizeRow strong small { color: #64748b; font-size: 11px; font-weight: 500; }
 .sizeTotal { border-top: 1px solid #cbd5e1; font-weight: 700; }
 .previewHeading { display: flex; justify-content: space-between; align-items: end; gap: 16px; }
 .previewHeading h2, .panel h2 { margin: 0; font-size: 18px; font-weight: 800; }
