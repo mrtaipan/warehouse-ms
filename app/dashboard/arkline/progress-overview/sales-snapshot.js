@@ -354,7 +354,7 @@ function OrdersPreview({ shopId, today }) {
               setFromKey(periodKey(startForPeriod(today, option), option))
               setToKey(periodKey(today, option))
               setHover(null)
-            }}>{option === 'annually' ? 'Annually' : option === 'monthly' ? 'Monthly' : 'Daily'}</button>)}
+            }}>{option === 'annually' ? 'Year' : option === 'monthly' ? 'Month' : 'Day'}</button>)}
         </div>
         <div className={styles.chartDates}>
           <PeriodDateField label="From" period={period} value={fromKey} today={today} onChange={setFromKey} />
@@ -364,7 +364,7 @@ function OrdersPreview({ shopId, today }) {
       </div>
     </div>
     {view === 'orders' ? <>
-    <div className={styles.chartSummary}><strong>{result ? format(total) : '—'}</strong><span>{metricLabel} · {dateLabel(from)}–{dateLabel(to)} · WIB · Excludes cancelled and unpaid orders{busy && result && !result.complete ? ` · Syncing ${result.completed}/${result.windowCount} time windows · ${result.pagesSynced} pages` : ''}{error && result ? ' · Cached data' : ''}</span></div>
+    <div className={styles.chartSummary}><strong>{result ? format(total) : '—'}</strong><span>{metricLabel} · {dateLabel(from)}–{dateLabel(to)}{busy && result && !result.complete ? ` · Syncing ${result.completed}/${result.windowCount} time windows · ${result.pagesSynced} pages` : ''}{error && result ? ' · Cached data' : ''}</span></div>
     {error && <p className={styles.error} role="alert">{error}</p>}
     <div ref={chartRef} className={styles.chartViewport} aria-busy={busy}>
       {result ? <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img"
@@ -381,7 +381,8 @@ function OrdersPreview({ shopId, today }) {
         </g>)}
         {line && <><path d={`${line} L ${x(points.length - 1)} ${y(0)} L ${x(0)} ${y(0)} Z`} className={styles.chartArea} />
           <path d={line} className={styles.chartLine} /></>}
-        {points.map((point, index) => (index % tickEvery === 0 || index === points.length - 1) && <text key={point.date} x={x(index)} y={height - 13} textAnchor="middle" className={styles.chartAxis}>{pointLabel(point.date)}</text>)}
+        {points.map((point, index) => (index % tickEvery === 0 || index === points.length - 1) && <text key={point.date} x={x(index)} y={height - 13}
+          textAnchor={index === 0 ? 'start' : index === points.length - 1 ? 'end' : 'middle'} className={styles.chartAxis}>{pointLabel(point.date)}</text>)}
         {hover !== null && <><line x1={x(hover)} x2={x(hover)} y1={plot.top} y2={y(0)} className={styles.chartCrosshair} />
           <circle cx={x(hover)} cy={y(values[hover])} r="5" className={styles.chartPoint} /></>}
       </svg> : <div className={styles.chartPlaceholder}>{busy ? 'Loading Shopee data…' : error ? 'Chart unavailable.' : 'No data yet.'}</div>}
@@ -396,6 +397,7 @@ function OrdersPreview({ shopId, today }) {
       <ProductRanking products={result?.allProducts || result?.products || []} totalProducts={result?.totalProducts}
         totalUnits={result?.totalUnits} missingItemOrders={result?.missingItemOrders} busy={busy} />
     </>}
+    <p className={styles.chartFootnote}>* Excludes cancelled and unpaid orders.</p>
   </section>
 }
 

@@ -6,8 +6,8 @@
 .viewPicker select { min-height: 34px; min-width: 164px; padding: 5px 9px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #0f172a; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 .viewPicker select:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
 .chartControls { display: flex; align-items: end; justify-content: flex-end; flex-wrap: wrap; gap: 12px; min-width: 0; }
-.metricToggle { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border: 1px solid #dbe4f0; border-radius: 8px; background: #f8fafc; }
-.metricToggle button { min-height: 32px; padding: 5px 10px; border: 0; border-radius: 5px; background: transparent; color: #526078; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
+.metricToggle { display: inline-flex; flex-wrap: wrap; gap: 1px; padding: 2px; border: 1px solid #dbe4f0; border-radius: 7px; background: #f8fafc; }
+.metricToggle button { min-height: 28px; padding: 4px 8px; border: 0; border-radius: 5px; background: transparent; color: #526078; font: inherit; font-size: 11px; font-weight: 650; cursor: pointer; }
 .metricToggle button:hover { color: #0f172a; }
 .metricToggle button.metricActive { background: #0f172a; color: #fff; }
 .metricToggle button:focus-visible, .dateParts select:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
@@ -33,6 +33,7 @@
 .chartPlaceholder { display: grid; min-height: 320px; place-items: center; color: #64748b; font-size: 13px; }
 .chartLoading { position: absolute; top: 12px; right: 12px; padding: 8px 12px; border: 1px solid #dbe4f0; border-radius: 8px; background: #fff; color: #475569; font-size: 12px; box-shadow: 0 2px 8px rgb(15 23 42 / 6%); pointer-events: none; }
 .chartEmpty { margin: 0; color: #64748b; font-size: 12px; text-align: center; }
+.chartFootnote { margin: 16px 0 0; color: #64748b; font-size: 11px; line-height: 1.4; }
 .rankingCard { min-width: 0; }
 .rankingHeader { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
 .rankingHeader h3 { margin: 0; color: #0f172a; font-size: 20px; font-weight: 700; }
@@ -126,7 +127,8 @@
   .dateSeparator { align-self: center; min-height: 0; }
   .dateParts { flex-wrap: nowrap; }
   .dateParts select { flex: 1 1 auto; }
-  .dateParts select, .metricToggle button { min-height: 40px; }
+  .dateParts select { min-height: 40px; }
+  .metricToggle button { min-height: 36px; }
   .previewHeading { align-items: stretch; flex-direction: column; }
   .controls { grid-template-columns: minmax(0, 1fr); }
   .table, .table tbody, .table tr, .table td { display: block; }
