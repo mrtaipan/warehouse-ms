@@ -67,35 +67,55 @@ function startForPeriod(today, period) {
   return date.toISOString().slice(0, 10)
 }
 
-function ProductRanking({ products = [], totalProducts = 0, missingItemOrders = 0, busy }) {
+function ProductRanking({ products = [], totalProducts = 0, totalUnits, missingItemOrders = 0, busy }) {
   const [selectedSku, setSelectedSku] = useState('')
   const selected = products.find(product => product.sku === selectedSku) || null
-  const maximum = Math.max(1, ...products.map(product => Number(product.quantity) || 0))
   const format = value => new Intl.NumberFormat('en-US').format(value)
+  const complete = products.length === Number(totalProducts)
+  const units = totalUnits != null ? Number(totalUnits) : products.reduce((sum, product) => sum + Number(product.quantity || 0), 0)
+  const top = products.slice(0, 5)
+  const other = products.slice(5)
+  const otherUnits = other.reduce((sum, product) => sum + Number(product.quantity || 0), 0)
+  const percent = quantity => complete && units > 0
+    ? `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(100 * quantity / units)}%` : '—'
+  const maximum = Math.max(1, ...top.map(product => Number(product.quantity) || 0))
+
+  function productRow(product, index) {
+    return <button key={product.sku} type="button"
+      className={`${styles.rankingRow} ${selected === product ? styles.rankingSelected : ''}`}
+      aria-pressed={selected === product} onClick={() => setSelectedSku(product.sku)}>
+      <span className={styles.rankingIndex}>{index + 1}</span>
+      <span className={styles.rankingProduct}><strong>{product.sku}</strong><small>{product.name}</small>
+        <span className={styles.rankingTrack}><span style={{ width: `${Math.max(1, 100 * product.quantity / maximum)}%` }} /></span></span>
+      <span className={styles.rankingQuantity}>{format(product.quantity)}<small>{percent(product.quantity)}</small></span>
+    </button>
+  }
 
   return <section className={styles.rankingCard} aria-label="Products sold by SKU">
     <div className={styles.rankingHeader}>
-      <div><h3>Top Selling Products</h3><p>Units sold by SKU · select a product to see sizes</p></div>
+      <p>Units sold by SKU · percentage of total units</p>
       <span>{totalProducts ? `${format(totalProducts)} SKUs` : '—'}</span>
     </div>
     {missingItemOrders > 0 && <p className={styles.rankingProgress} role="status">
       Loading item details for {format(missingItemOrders)} cached orders. Rankings will update as they arrive.
     </p>}
+    {!complete && <p className={styles.rankingProgress} role="status">Full ranking is still loading. Percentages will appear when complete.</p>}
     {!products.length ? <div className={styles.rankingEmpty}>{busy || missingItemOrders ? 'Loading product sales…' : 'No products sold in this period.'}</div>
       : <div className={styles.rankingLayout}>
         <div className={styles.rankingList} role="group" aria-label="SKU ranking">
-          {products.map((product, index) => <button key={`${product.sku}-${product.name}`} type="button"
-            className={`${styles.rankingRow} ${selected === product ? styles.rankingSelected : ''}`}
-            aria-pressed={selected === product} onClick={() => setSelectedSku(product.sku)}>
-            <span className={styles.rankingIndex}>{index + 1}</span>
-            <span className={styles.rankingProduct}><strong>{product.sku}</strong><small>{product.name}</small>
-              <span className={styles.rankingTrack}><span style={{ width: `${Math.max(1, 100 * product.quantity / maximum)}%` }} /></span></span>
-            <span className={styles.rankingQuantity}>{format(product.quantity)}</span>
-          </button>)}
+          {top.map(productRow)}
+          {complete && other.length > 0 && <details className={styles.otherRanking}>
+            <summary className={styles.rankingRow}>
+              <span className={styles.rankingIndex} aria-hidden="true">+</span>
+              <span className={styles.rankingProduct}><strong>Other</strong><small>{format(other.length)} SKUs · expand for details</small></span>
+              <span className={styles.rankingQuantity}>{format(otherUnits)}<small>{percent(otherUnits)}</small></span>
+            </summary>
+            <div className={styles.otherDetails}>{other.map((product, index) => productRow(product, index + 5))}</div>
+          </details>}
         </div>
         <div className={styles.sizePanel}>
           {selected ? <><div className={styles.sizeHeading}><span>Size breakdown</span><strong>{selected.sku}</strong><small>{selected.name}</small></div>
-            <div className={styles.sizeRows}>{selected.sizes.map(row => <div key={row.size} className={styles.sizeRow}>
+            <div className={styles.sizeRows}>{(selected.sizes || []).map(row => <div key={row.size} className={styles.sizeRow}>
               <span>{row.size}</span><strong>{format(row.quantity)}</strong>
             </div>)}</div>
             <div className={styles.sizeTotal}><span>Total units</span><strong>{format(selected.quantity)}</strong></div>
@@ -106,6 +126,7 @@ function ProductRanking({ products = [], totalProducts = 0, missingItemOrders = 
 }
 
 function OrdersPreview({ shopId, today }) {
+  const [view, setView] = useState('orders')
   const [period, setPeriod] = useState('monthly')
   const [from, setFrom] = useState(() => startForPeriod(today, 'monthly'))
   const [to, setTo] = useState(today)
@@ -126,7 +147,7 @@ function OrdersPreview({ shopId, today }) {
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [])
+  }, [view])
 
   const load = useCallback(async (range, signal) => {
     setBusy(true)
@@ -252,12 +273,20 @@ function OrdersPreview({ shopId, today }) {
   const metricLabel = metric === 'orders' ? 'Orders' : 'Products Sold'
   const total = values.reduce((sum, value) => sum + value, 0)
 
-  return <><section className={styles.chartCard} aria-label="Shopee sales trend">
+  return <section className={styles.chartCard} aria-label="Shopee sales snapshot">
+    <div className={styles.viewHeader}>
+      <div><h3>{view === 'orders' ? 'Order Trends' : 'Top Selling Products'}</h3>
+        <p>{view === 'orders' ? 'Orders and products sold over time' : 'Top 5 SKUs by units sold in the selected period'}</p></div>
+      <label>View<select value={view} onChange={event => { setView(event.target.value); setHover(null) }}>
+        <option value="orders">Order Trends</option>
+        <option value="products">Top Selling Products</option>
+      </select></label>
+    </div>
     <div className={styles.chartControls}>
-      <div className={styles.metricToggle} role="group" aria-label="Chart metric">
+      {view === 'orders' && <div className={styles.metricToggle} role="group" aria-label="Chart metric">
         <button type="button" className={metric === 'orders' ? styles.metricActive : ''} aria-pressed={metric === 'orders'} onClick={() => { setMetric('orders'); setHover(null) }}>Orders</button>
         <button type="button" className={metric === 'quantity' ? styles.metricActive : ''} aria-pressed={metric === 'quantity'} onClick={() => { setMetric('quantity'); setHover(null) }}>Products Sold</button>
-      </div>
+      </div>}
       <div className={styles.metricToggle} role="group" aria-label="Chart interval">
         {['daily', 'monthly', 'annually'].map(option => <button key={option} type="button" className={period === option ? styles.metricActive : ''}
           aria-pressed={period === option} onClick={() => {
@@ -272,6 +301,7 @@ function OrdersPreview({ shopId, today }) {
         <label>To<input type="date" value={to} min={from} max={today} onChange={event => setTo(event.target.value)} required /></label>
       </div>
     </div>
+    {view === 'orders' ? <>
     <div className={styles.chartSummary}><strong>{result ? format(total) : '—'}</strong><span>{metricLabel} · {dateLabel(from)}–{dateLabel(to)} · WIB · Excludes cancelled and unpaid orders{busy && result && !result.complete ? ` · Syncing ${result.completed}/${result.windowCount} time windows · ${result.pagesSynced} pages` : ''}{error && result ? ' · Cached data' : ''}</span></div>
     {error && <p className={styles.error} role="alert">{error}</p>}
     <div ref={chartRef} className={styles.chartViewport} aria-busy={busy}>
@@ -299,10 +329,12 @@ function OrdersPreview({ shopId, today }) {
       {busy && result && <div className={styles.chartLoading}>Loading order data…</div>}
     </div>
     {result && !busy && !error && total === 0 && <p className={styles.chartEmpty}>No {metric === 'orders' ? 'orders' : 'products sold'} in this period.</p>}
+    </> : <>
+      {error && <p className={styles.error} role="alert">{error}</p>}
+      <ProductRanking products={result?.allProducts || result?.products || []} totalProducts={result?.totalProducts}
+        totalUnits={result?.totalUnits} missingItemOrders={result?.missingItemOrders} busy={busy} />
+    </>}
   </section>
-    {result && <ProductRanking products={result.products} totalProducts={result.totalProducts}
-      missingItemOrders={result.missingItemOrders} busy={busy} />}
-  </>
 }
 
 function StockPreview({ shopId }) {

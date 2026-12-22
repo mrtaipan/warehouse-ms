@@ -1,5 +1,11 @@
 .preview { display: flex; flex-direction: column; gap: 16px; min-width: 0; color: #0f172a; }
 .chartCard { min-width: 0; padding: 20px; border: 1px solid #dbe4f0; border-radius: 14px; background: #fff; }
+.viewHeader { display: flex; align-items: start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.viewHeader h3 { margin: 0; color: #0f172a; font-size: 20px; font-weight: 700; }
+.viewHeader p { margin: 6px 0 0; color: #64748b; font-size: 13px; }
+.viewHeader label { display: grid; gap: 5px; color: #64748b; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.viewHeader select { min-height: 40px; min-width: 180px; padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #0f172a; font: inherit; font-size: 13px; font-weight: 650; letter-spacing: normal; text-transform: none; cursor: pointer; }
+.viewHeader select:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
 .chartControls { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
 .metricToggle { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; border: 1px solid #dbe4f0; border-radius: 10px; background: #f8fafc; }
 .metricToggle button { min-height: 40px; padding: 8px 14px; border: 0; border-radius: 7px; background: transparent; color: #526078; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
@@ -25,10 +31,10 @@
 .chartPlaceholder { display: grid; min-height: 320px; place-items: center; color: #64748b; font-size: 13px; }
 .chartLoading { position: absolute; top: 12px; right: 12px; padding: 8px 12px; border: 1px solid #dbe4f0; border-radius: 8px; background: #fff; color: #475569; font-size: 12px; box-shadow: 0 2px 8px rgb(15 23 42 / 6%); pointer-events: none; }
 .chartEmpty { margin: 0; color: #64748b; font-size: 12px; text-align: center; }
-.rankingCard { min-width: 0; padding: 24px; border: 1px solid #dbe4f0; border-radius: 14px; background: #fff; }
+.rankingCard { min-width: 0; }
 .rankingHeader { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
 .rankingHeader h3 { margin: 0; color: #0f172a; font-size: 20px; font-weight: 700; }
-.rankingHeader p { margin: 6px 0 0; color: #64748b; font-size: 13px; }
+.rankingHeader p { margin: 0; color: #64748b; font-size: 13px; }
 .rankingHeader > span { color: #475569; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rankingProgress { margin: 16px 0 0; color: #475569; font-size: 12px; }
 .rankingEmpty { display: grid; min-height: 160px; place-items: center; color: #64748b; font-size: 13px; }
@@ -104,7 +110,8 @@
 .table small { display: block; margin-top: 4px; }
 @media (max-width: 600px) {
   .chartCard { padding: 16px; }
-  .rankingCard { padding: 16px; }
+  .viewHeader { flex-direction: column; }
+  .viewHeader label, .viewHeader select { width: 100%; }
   .rankingHeader { flex-wrap: wrap; }
   .rankingLayout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .chartControls, .chartDates { align-items: stretch; flex-direction: column; }
@@ -119,3 +126,9 @@
   .table td, .table td:nth-last-child(-n+2) { border: 0; padding: 4px 0; text-align: left; }
   .table td::before { content: attr(data-label) ' · '; color: #526078; }
 }
+.rankingQuantity small { display: block; margin-top: 3px; color: #64748b; font-size: 11px; font-weight: 500; }
+.otherRanking { border-top: 1px solid #e2e8f0; }
+.otherRanking summary { list-style: none; }
+.otherRanking summary::-webkit-details-marker { display: none; }
+.otherRanking[open] summary .rankingIndex { transform: rotate(45deg); }
+.otherDetails { padding-left: 14px; border-left: 2px solid #dbe4f0; margin-left: 12px; }
