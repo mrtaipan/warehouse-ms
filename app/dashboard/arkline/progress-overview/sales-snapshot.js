@@ -143,7 +143,7 @@ function ProductRanking({ products = [], totalProducts = 0, totalUnits, missingI
       className={`${styles.rankingRow} ${selected === product ? styles.rankingSelected : ''}`}
       aria-pressed={selected === product} onClick={() => setSelectedSku(product.sku)}>
       <span className={styles.rankingIndex}>{index + 1}</span>
-      <span className={styles.rankingProduct}><strong>{product.sku}</strong><small>{product.name}</small></span>
+      <span className={styles.rankingProduct}><strong>{product.name}</strong><small>{product.sku}</small></span>
       <span className={styles.rankingQuantity}>{format(product.quantity)}<small>{percent(product.quantity)}</small></span>
     </button>
   }
@@ -168,24 +168,25 @@ function ProductRanking({ products = [], totalProducts = 0, totalUnits, missingI
           </details>}
         </div>
         <div className={styles.sizePanel}>
-          {selected ? <><div className={styles.sizeHeading}><span>Size breakdown</span><strong>{selected.sku}</strong><small>{selected.name}</small></div>
+          {selected ? <><div className={styles.sizeHeading}><span>Size breakdown</span><strong>{selected.name}</strong><small>{selected.sku}</small></div>
             <div className={styles.sizeRows}>{(selected.sizes || []).map(row => <div key={row.size} className={styles.sizeRow}>
               <span>{row.size}</span><strong>{format(row.quantity)}</strong>
             </div>)}</div>
             <div className={styles.sizeTotal}><span>Total units</span><strong>{format(selected.quantity)}</strong></div>
-          </> : <p>Select a SKU to view its size breakdown.</p>}
+          </> : <p>Select a product to view its size breakdown.</p>}
         </div>
       </div>}
   </section>
 }
 
-const productLineColors = ['#0f766e', '#456b77', '#748998', '#647f78', '#a0aeb8', '#b7c1c9']
+const productLineColors = ['#0f766e', '#c56a28', '#4f67b7', '#9c4d74', '#788b35', '#b95f5f', '#5e72a8', '#9b7d33']
 
 function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const [showSizes, setShowSizes] = useState(false)
   const [selectedSku, setSelectedSku] = useState('')
+  const [highlightedKey, setHighlightedKey] = useState(null)
   const [hover, setHover] = useState(null)
   const [width, setWidth] = useState(900)
   const chartRef = useRef(null)
@@ -215,6 +216,7 @@ function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
   const trend = useMemo(() => buildTopProductSeries(current, {
     from, to, period, search, showSizes, selectedSku
   }), [current, from, to, period, search, showSizes, selectedSku])
+  const activeKey = trend.series.some(series => series.key === highlightedKey) ? highlightedKey : null
   const height = 300
   const plot = { left: 44, right: 18, top: 20, bottom: 40 }
   const plotWidth = width - plot.left - plot.right
@@ -234,10 +236,10 @@ function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
 
   return <div className={styles.productTrend}>
     <div className={styles.productTrendOptions}>
-      <label><input type="checkbox" checked={showSizes} onChange={event => { setShowSizes(event.target.checked); setHover(null) }} /> Show sizes</label>
-      {showSizes && !!trend.products.length && <select aria-label="SKU for size breakdown"
-        value={trend.selected?.sku || ''} onChange={event => { setSelectedSku(event.target.value); setHover(null) }}>
-        {trend.products.map(product => <option key={product.sku} value={product.sku}>{product.sku}</option>)}
+      <label><input type="checkbox" checked={showSizes} onChange={event => { setShowSizes(event.target.checked); setHighlightedKey(null); setHover(null) }} /> Show sizes</label>
+      {showSizes && !!trend.products.length && <select aria-label="Product for size breakdown"
+        value={trend.selected?.sku || ''} onChange={event => { setSelectedSku(event.target.value); setHighlightedKey(null); setHover(null) }}>
+        {trend.products.map(product => <option key={product.sku} value={product.sku}>{product.name}</option>)}
       </select>}
     </div>
     {currentError && <p className={styles.error} role="alert">{currentError}</p>}
@@ -260,9 +262,11 @@ function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
             {trend.series.map((series, index) => <path key={series.key}
               d={series.values.map((value, pointIndex) => `${pointIndex ? 'L' : 'M'} ${x(pointIndex)} ${y(value)}`).join(' ')}
               fill="none" stroke={productLineColors[index % productLineColors.length]}
-              strokeWidth={index === 0 ? 2.5 : 1.8} strokeLinecap="round" strokeLinejoin="round" />)}
+              strokeWidth={activeKey === series.key ? 3.5 : 2.2} opacity={activeKey && activeKey !== series.key ? 0.18 : 1}
+              strokeLinecap="round" strokeLinejoin="round" />)}
             {trend.buckets.length === 1 && trend.series.map((series, index) => <circle key={series.key}
-              cx={x(0)} cy={y(series.values[0])} r="4" fill={productLineColors[index % productLineColors.length]} />)}
+              cx={x(0)} cy={y(series.values[0])} r={activeKey === series.key ? 5 : 4}
+              opacity={activeKey && activeKey !== series.key ? 0.18 : 1} fill={productLineColors[index % productLineColors.length]} />)}
             {trend.buckets.map((bucket, index) => (index % tickEvery === 0 || index === trend.buckets.length - 1) &&
               <text key={bucket} x={x(index)} y={height - 12} className={styles.chartAxis}
                 textAnchor={index === 0 ? 'start' : index === trend.buckets.length - 1 ? 'end' : 'middle'}>{bucketLabel(bucket)}</text>)}
@@ -271,13 +275,17 @@ function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
       {hover !== null && !!current && trend.buckets[hover] && <div className={styles.chartTooltip}
         style={{ left: Math.min(x(hover), width - 180), top: 14 }} role="tooltip">
         <strong>{bucketLabel(trend.buckets[hover])}</strong>
-        {trend.series.map(series => <span key={series.key}>{series.label}: {format(series.values[hover])}</span>)}
+        {trend.series.filter(series => !activeKey || series.key === activeKey)
+          .map(series => <span key={series.key}>{series.label}: {format(series.values[hover])}</span>)}
       </div>}
     </div>
     {!!trend.series.length && <div className={styles.productTrendLegend} aria-label="Chart series">
-      {trend.series.map((series, index) => <span key={series.key}>
+      {trend.series.map((series, index) => <button key={series.key} type="button"
+        className={`${styles.productTrendLegendButton} ${activeKey === series.key ? styles.productTrendLegendActive : ''} ${activeKey && activeKey !== series.key ? styles.productTrendLegendMuted : ''}`.trim()}
+        aria-pressed={activeKey === series.key} aria-label={`Highlight ${series.label}`}
+        onClick={() => setHighlightedKey(current => current === series.key ? null : series.key)}>
         <i style={{ background: productLineColors[index % productLineColors.length] }} />{series.label}
-      </span>)}
+      </button>)}
     </div>}
   </div>
 }

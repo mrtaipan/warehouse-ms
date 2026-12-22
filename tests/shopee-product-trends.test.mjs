@@ -34,10 +34,11 @@ test('product trend query aggregates top SKU by WIB day and size', async () => {
       ['2026-12-10', 'L', 1], ['2026-12-10', 'M', 2], ['2026-12-11', 'M', 3]
     ])
     const total = buildTopProductSeries(data, { from: '2026-12-10', to: '2026-12-11', period: 'daily' })
+    assert.equal(total.series[0].label, 'BLUE HOODIE')
     assert.deepEqual(total.series[0].values, [3, 3])
     const sizes = buildTopProductSeries(data, { from: '2026-12-10', to: '2026-12-11', period: 'daily', showSizes: true, selectedSku: 'ARK001' })
     assert.deepEqual(sizes.series.map(series => [series.label, series.values]), [
-      ['ARK001 total', [3, 3]], ['L', [1, 0]], ['M', [2, 3]]
+      ['L', [1, 0]], ['M', [2, 3]]
     ])
   } finally { await db.close() }
 })
