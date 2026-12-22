@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import styles from './sales-snapshot.module.css'
 import inventoryStyles from './progress-overview.module.css'
 import { aggregateOrderTrend, stockMatrix } from '../../../../lib/shopee/read-utils.mjs'
@@ -192,6 +192,7 @@ function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
   const [hover, setHover] = useState(null)
   const [width, setWidth] = useState(900)
   const chartRef = useRef(null)
+  const chartId = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const rangeKey = `${from}|${to}`
 
   useEffect(() => {
@@ -220,7 +221,7 @@ function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
   }), [current, from, to, period, search, showSizes, selectedSku])
   const activeKey = trend.series.some(series => series.key === highlightedKey) ? highlightedKey : null
   const height = 300
-  const plot = { left: 44, right: 18, top: 20, bottom: 40 }
+  const plot = { left: 56, right: 18, top: 20, bottom: 40 }
   const plotWidth = width - plot.left - plot.right
   const plotHeight = height - plot.top - plot.bottom
   const maximum = Math.max(0, ...trend.series.flatMap(series => series.values))
@@ -230,6 +231,14 @@ function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
     ? index * plotWidth / (trend.buckets.length - 1) : plotWidth / 2)
   const y = value => plot.top + plotHeight * (1 - value / ceiling)
   const tickEvery = Math.max(1, Math.ceil(trend.buckets.length / 6))
+  const markerEvery = Math.max(1, Math.ceil(trend.buckets.length / 90))
+  const weekBoundaries = period === 'daily' ? trend.buckets.reduce((indices, bucket, index) => {
+    if (new Date(`${bucket}T00:00:00Z`).getUTCDay() === 0) indices.push(index)
+    return indices
+  }, []) : []
+  const lineFor = series => series.values.map((value, index) =>
+    `${index ? 'L' : 'M'} ${x(index)} ${y(value)}`).join(' ')
+  const areaFor = series => `${lineFor(series)} L ${x(trend.buckets.length - 1)} ${y(0)} L ${x(0)} ${y(0)} Z`
   const format = value => new Intl.NumberFormat('en-US').format(value)
   const bucketLabel = value => period === 'annually' ? value
     : new Intl.DateTimeFormat('en-US', { month: 'short',
@@ -253,32 +262,65 @@ function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
             onPointerMove={event => {
               const rect = event.currentTarget.getBoundingClientRect()
               const pointX = (event.clientX - rect.left) * width / rect.width
+              const pointY = (event.clientY - rect.top) * height / rect.height
+              if (pointX < plot.left || pointX > width - plot.right || pointY < plot.top || pointY > height - plot.bottom) {
+                setHover(null)
+                return
+              }
               const index = Math.max(0, Math.min(trend.buckets.length - 1,
                 Math.round((pointX - plot.left) * (trend.buckets.length - 1) / plotWidth)))
               setHover(trend.buckets.length ? index : null)
             }} onPointerLeave={() => setHover(null)}>
+            <defs>{trend.series.map((series, index) => <linearGradient key={series.key}
+              id={`${chartId}-area-${index}`} x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" stopColor={productLineColors[index % productLineColors.length]} stopOpacity=".12" />
+              <stop offset="100%" stopColor={productLineColors[index % productLineColors.length]} stopOpacity="0" />
+            </linearGradient>)}</defs>
             {[0, 1, 2, 3, 4].map(tick => <g key={tick}>
               <line x1={plot.left} x2={width - plot.right} y1={y(step * tick)} y2={y(step * tick)} className={styles.chartGrid} />
               <text x={plot.left - 8} y={y(step * tick) + 4} textAnchor="end" className={styles.chartAxis}>{format(step * tick)}</text>
             </g>)}
-            {trend.series.map((series, index) => <path key={series.key}
-              d={series.values.map((value, pointIndex) => `${pointIndex ? 'L' : 'M'} ${x(pointIndex)} ${y(value)}`).join(' ')}
-              fill="none" stroke={productLineColors[index % productLineColors.length]}
-              strokeWidth={activeKey === series.key ? 3.5 : 2.2} opacity={activeKey && activeKey !== series.key ? 0.18 : 1}
-              strokeLinecap="round" strokeLinejoin="round" />)}
-            {trend.buckets.length === 1 && trend.series.map((series, index) => <circle key={series.key}
-              cx={x(0)} cy={y(series.values[0])} r={activeKey === series.key ? 5 : 4}
-              opacity={activeKey && activeKey !== series.key ? 0.18 : 1} fill={productLineColors[index % productLineColors.length]} />)}
+            {weekBoundaries.map(index => <line key={`week-${index}`} x1={x(index)} x2={x(index)}
+              y1={plot.top} y2={y(0)} className={styles.productTrendWeekBoundary} />)}
+            <text transform={`translate(16 ${plot.top + plotHeight / 2}) rotate(-90)`}
+              textAnchor="middle" className={styles.chartAxis}>Units sold</text>
+            {trend.series.map((series, seriesIndex) => {
+              const color = productLineColors[seriesIndex % productLineColors.length]
+              const muted = activeKey && activeKey !== series.key
+              return <g key={series.key} opacity={muted ? .18 : 1}>
+                <path d={areaFor(series)} fill={`url(#${chartId}-area-${seriesIndex})`} />
+                <path d={lineFor(series)} fill="none" stroke={color} strokeWidth="7"
+                  strokeLinecap="round" strokeLinejoin="round" className={styles.productTrendLineShadow} />
+                <path d={lineFor(series)} fill="none" stroke={color}
+                  strokeWidth={activeKey === series.key ? 3.5 : 2.75}
+                  strokeLinecap="round" strokeLinejoin="round" />
+                {series.values.map((value, index) => {
+                  if (value <= 0 || (trend.buckets.length > 90 && index % markerEvery !== 0 &&
+                    index !== trend.buckets.length - 1 && hover !== index)) return null
+                  const active = hover === index
+                  return <g key={index}>
+                    {active && <circle cx={x(index)} cy={y(value)} r="10" fill={color} opacity=".14" />}
+                    <circle cx={x(index)} cy={y(value)} r={active ? 5.5 : trend.buckets.length > 90 ? 2 : 3.5}
+                      fill="#fff" stroke={color} strokeWidth={active ? 3 : 2.25} />
+                  </g>
+                })}
+              </g>
+            })}
             {trend.buckets.map((bucket, index) => (index % tickEvery === 0 || index === trend.buckets.length - 1) &&
               <text key={bucket} x={x(index)} y={height - 12} className={styles.chartAxis}
                 textAnchor={index === 0 ? 'start' : index === trend.buckets.length - 1 ? 'end' : 'middle'}>{bucketLabel(bucket)}</text>)}
             {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={plot.top} y2={y(0)} className={styles.chartCrosshair} />}
           </svg>}
-      {hover !== null && !!current && trend.buckets[hover] && <div className={styles.chartTooltip}
-        style={{ left: Math.min(x(hover), width - 180), top: 14 }} role="tooltip">
+      {hover !== null && !!current && trend.buckets[hover] &&
+        trend.series.some(series => (!activeKey || series.key === activeKey) && series.values[hover] > 0) &&
+        <div className={styles.chartTooltip}
+        style={{ left: Math.max(12, Math.min(x(hover) + 14, width - 230)), top: 14 }} role="tooltip">
         <strong>{bucketLabel(trend.buckets[hover])}</strong>
-        {trend.series.filter(series => !activeKey || series.key === activeKey)
-          .map(series => <span key={series.key}>{series.label}: {format(series.values[hover])}</span>)}
+        {trend.series.filter(series => (!activeKey || series.key === activeKey) && series.values[hover] > 0)
+          .map((series) => <span key={series.key} className={styles.productTrendTooltipRow}>
+            <span><i style={{ background: productLineColors[trend.series.indexOf(series) % productLineColors.length] }} />{series.label}</span>
+            <b>{format(series.values[hover])}</b>
+          </span>)}
       </div>}
     </div>
     {!!trend.series.length && <div className={styles.productTrendLegend} aria-label="Chart series">
@@ -288,6 +330,7 @@ function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
         onClick={() => setHighlightedKey(current => current === series.key ? null : series.key)}>
         <i style={{ background: productLineColors[index % productLineColors.length] }} />{series.label}
       </button>)}
+      {!!weekBoundaries.length && <span className={styles.productTrendWeekLegend}><i aria-hidden="true" />Week boundary (Sunday)</span>}
     </div>}
   </div>
 }
