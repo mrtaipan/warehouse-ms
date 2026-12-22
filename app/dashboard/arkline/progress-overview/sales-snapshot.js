@@ -432,10 +432,6 @@ function StockPreview({ shopId }) {
   }, [load])
 
   return <section className={inventoryStyles.inventorySnapshotShell} aria-label="Shopee inventory snapshot">
-    <div className={inventoryStyles.inventorySnapshotHeader}>
-      <div><h3>Shopee Stock</h3></div>
-      {result && <div className={inventoryStyles.inventoryRecordCount}>{matrix.products.length} products on this page</div>}
-    </div>
     {error && <p className={styles.error} role="alert">{error}</p>}
     {busy && !result && <div className={inventoryStyles.inventoryTableWrap} aria-busy="true"><div className={styles.skeleton} /></div>}
     {result && <div aria-live="polite">
@@ -443,7 +439,7 @@ function StockPreview({ shopId }) {
       {!result.rows.length ? <div className={inventoryStyles.inventoryEmptyState}>No Shopee stock to display.</div> :
         <div className={inventoryStyles.inventoryTableWrap}>
           <table className={`${inventoryStyles.inventoryTable} ${inventoryStyles.inventoryMatrixTable}`}>
-            <thead><tr><th>Item Name</th>{matrix.sizes.map(size => <th key={size} className={inventoryStyles.inventoryQtyCell}>{size === 'Tanpa ukuran' ? 'No size' : size === 'Ukuran tidak tersedia' ? 'Size unavailable' : size}</th>)}<th className={inventoryStyles.inventoryQtyCell}>Total</th></tr></thead>
+            <thead><tr><th>Product Name</th>{matrix.sizes.map(size => <th key={size} className={inventoryStyles.inventoryQtyCell}>{size === 'Tanpa ukuran' ? 'No size' : size === 'Ukuran tidak tersedia' ? 'Size unavailable' : size}</th>)}<th className={inventoryStyles.inventoryQtyCell}>Total</th></tr></thead>
             <tbody>{matrix.products.map(product => <tr key={product.key}>
               <td><strong>{String(product.name || '—').toLocaleUpperCase('id-ID')}</strong></td>
               {matrix.sizes.map(size => {
@@ -469,11 +465,10 @@ function ShopPreview({ shop, today }) {
   const shopId = shop.id
   return <div className={styles.preview}>
     <OrdersPreview key={'orders-' + shopId} shopId={shopId} today={today} />
-    <StockPreview key={'stock-' + shopId} shopId={shopId} />
   </div>
 }
 
-export default function SalesSnapshot({ reviewer = false }) {
+export default function SalesSnapshot({ reviewer = false, stockOnly = false }) {
   const [state, setState] = useState({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
 
@@ -501,7 +496,7 @@ export default function SalesSnapshot({ reviewer = false }) {
     <div className={inventoryStyles.inventoryTableWrap}><div className={styles.skeleton} /></div>
   </div>
   if (state.status !== 'ok') return <section className={styles.panel}>
-    <h2>Sales Snapshot</h2>
+    <h2>{stockOnly ? 'Inventory Snapshot' : 'Sales Snapshot'}</h2>
     <p role="alert">{messages[state.status] || messages.read_failed}</p>
     {!reviewer && !!state.issues?.length && <ul>{state.issues.map(issue => <li key={issue.name}>
       {issue.name} · {issue.reason === 'missing' ? 'Missing' : 'Invalid format'}
@@ -509,9 +504,10 @@ export default function SalesSnapshot({ reviewer = false }) {
     <button type="button" onClick={retry}>Try again</button>
   </section>
   if (!state.shops.length) return <section className={styles.panel}>
-    <h2>Sales Snapshot</h2>
+    <h2>{stockOnly ? 'Inventory Snapshot' : 'Sales Snapshot'}</h2>
     <p>No Shopee shop connected.</p>
     {!reviewer && <Link href="/dashboard/integrations/shopee">Open Shopee Integration</Link>}
   </section>
-  return <ShopPreview shop={state.shops[0]} today={state.today} />
+  return stockOnly ? <StockPreview key={'stock-' + state.shops[0].id} shopId={state.shops[0].id} />
+    : <ShopPreview shop={state.shops[0]} today={state.today} />
 }

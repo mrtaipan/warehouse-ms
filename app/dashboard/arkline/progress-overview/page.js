@@ -2151,6 +2151,7 @@ export default function ArklineProgressOverviewPage() {
   const [materialRows, setMaterialRows] = useState([])
   const [inventoryRows, setInventoryRows] = useState([])
   const [inventoryError, setInventoryError] = useState('')
+  const [inventorySource, setInventorySource] = useState('wms')
   const [inventorySearch, setInventorySearch] = useState('')
   const [inventoryCategoryFilter, setInventoryCategoryFilter] = useState('')
   const [inventoryProcurementCategoryFilter, setInventoryProcurementCategoryFilter] = useState('')
@@ -5496,7 +5497,7 @@ export default function ArklineProgressOverviewPage() {
             ) : null}
           </div>
 
-          {view !== 'sales' && <div className={styles.toolbar}>
+          {view !== 'sales' && !(view === 'inventory' && inventorySource === 'shopee') && <div className={styles.toolbar}>
             <div className={styles.filterCluster}>
               {view !== 'inventory' ? <div className={styles.filterField}>
                 <span>Product / PO</span>
@@ -5532,7 +5533,7 @@ export default function ArklineProgressOverviewPage() {
 
         {accessLoading || !view ? (
           <div className={styles.emptyColumn}>Loading progress snapshot...</div>
-        ) : loading && view !== 'sales' ? (
+        ) : loading && view !== 'sales' && !(view === 'inventory' && inventorySource === 'shopee') ? (
           <div className={styles.emptyColumn}>Loading progress snapshot...</div>
         ) : view === 'sales' ? (
           <SalesSnapshot />
@@ -5681,8 +5682,16 @@ export default function ArklineProgressOverviewPage() {
             </div>
           </>
         ) : view === 'inventory' ? (
-          <section className={styles.inventorySnapshotShell} aria-label="Warehouse inventory snapshot">
-            <div className={styles.inventoryFilters}>
+          <section className={styles.inventorySnapshotShell} aria-label="Inventory snapshot">
+            <div className={`${styles.inventoryFilters} ${inventorySource === 'shopee' ? styles.inventoryFiltersShopee : ''}`.trim()}>
+              {role === 'admin' && <label className={styles.filterField}>
+                <span>Source</span>
+                <select className={styles.select} value={inventorySource} onChange={(event) => setInventorySource(event.target.value)}>
+                  <option value="wms">WMS</option>
+                  <option value="shopee">Shopee</option>
+                </select>
+              </label>}
+              {inventorySource === 'wms' && <>
               <label className={styles.filterField}>
                 <span>Category</span>
                 <select className={styles.select} value={inventoryCategoryFilter} onChange={(event) => {
@@ -5708,8 +5717,9 @@ export default function ArklineProgressOverviewPage() {
                 </select>
               </label>
               <div className={styles.inventoryRecordCount}>{formatNumber(inventorySnapshot.models.length)} SKU(s)</div>
+              </>}
             </div>
-            {inventoryError ? <div className={styles.inventoryEmptyState}>{inventoryError}</div> : !inventorySnapshot.models.length ? (
+            {inventorySource === 'shopee' ? <SalesSnapshot stockOnly /> : inventoryError ? <div className={styles.inventoryEmptyState}>{inventoryError}</div> : !inventorySnapshot.models.length ? (
               <div className={styles.inventoryEmptyState}>{inventoryRows.length ? 'No inventory matches these filters.' : 'No available warehouse inventory found.'}</div>
             ) : (
               <div className={styles.inventoryTableWrap}>

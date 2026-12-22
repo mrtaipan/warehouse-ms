@@ -892,10 +892,14 @@
 
 .inventoryFilters {
   display: grid;
-  grid-template-columns: repeat(3, minmax(180px, 1fr)) auto;
+  grid-template-columns: repeat(4, minmax(160px, 1fr)) auto;
   gap: 10px;
   align-items: end;
   padding: 0;
+}
+
+.inventoryFiltersShopee {
+  grid-template-columns: minmax(180px, 240px);
 }
 
 .inventoryTableWrap {
