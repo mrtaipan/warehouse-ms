@@ -1,11 +1,12 @@
 'use client'
 
 import Link from 'next/link'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import styles from './sales-snapshot.module.css'
 import inventoryStyles from './progress-overview.module.css'
 import { aggregateOrderTrend, stockMatrix } from '../../../../lib/shopee/read-utils.mjs'
 import { dateChunks, dateRangeDays, updateStartDate } from '../../../../lib/shopee/order-cache-utils.mjs'
+import { buildTopProductSeries } from '../../../../lib/shopee/product-trend-utils.mjs'
 
 const messages = {
   unauthorized: 'Access denied. Check your session.',
@@ -123,40 +124,37 @@ function PeriodDateField({ label, period, value, today, onChange }) {
   </div>
 }
 
-function ProductRanking({ products = [], totalProducts = 0, totalUnits, missingItemOrders = 0, busy }) {
+function ProductRanking({ products = [], totalProducts = 0, totalUnits, missingItemOrders = 0, busy, search = '' }) {
   const [selectedSku, setSelectedSku] = useState('')
-  const selected = products.find(product => product.sku === selectedSku) || null
+  const query = search.trim().toUpperCase()
+  const filtered = products.filter(product => !query || `${product.sku} ${product.name}`.toUpperCase().includes(query))
+  const selected = filtered.find(product => product.sku === selectedSku) || null
   const format = value => new Intl.NumberFormat('en-US').format(value)
   const complete = products.length === Number(totalProducts)
   const units = totalUnits != null ? Number(totalUnits) : products.reduce((sum, product) => sum + Number(product.quantity || 0), 0)
-  const top = products.slice(0, 5)
-  const other = products.slice(5)
+  const top = filtered.slice(0, 5)
+  const other = filtered.slice(5)
   const otherUnits = other.reduce((sum, product) => sum + Number(product.quantity || 0), 0)
   const percent = quantity => complete && units > 0
     ? `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(100 * quantity / units)}%` : '—'
-  const maximum = Math.max(1, ...top.map(product => Number(product.quantity) || 0))
 
   function productRow(product, index) {
     return <button key={product.sku} type="button"
       className={`${styles.rankingRow} ${selected === product ? styles.rankingSelected : ''}`}
       aria-pressed={selected === product} onClick={() => setSelectedSku(product.sku)}>
       <span className={styles.rankingIndex}>{index + 1}</span>
-      <span className={styles.rankingProduct}><strong>{product.sku}</strong><small>{product.name}</small>
-        <span className={styles.rankingTrack}><span style={{ width: `${Math.max(1, 100 * product.quantity / maximum)}%` }} /></span></span>
+      <span className={styles.rankingProduct}><strong>{product.sku}</strong><small>{product.name}</small></span>
       <span className={styles.rankingQuantity}>{format(product.quantity)}<small>{percent(product.quantity)}</small></span>
     </button>
   }
 
   return <section className={styles.rankingCard} aria-label="Products sold by SKU">
-    <div className={styles.rankingHeader}>
-      <p>Units sold by SKU · percentage of total units</p>
-      <span>{totalProducts ? `${format(totalProducts)} SKUs` : '—'}</span>
-    </div>
+    <div className={styles.rankingHeader}><span>{query ? `${format(filtered.length)} matching SKUs` : totalProducts ? `${format(totalProducts)} SKUs` : '—'}</span></div>
     {missingItemOrders > 0 && <p className={styles.rankingProgress} role="status">
       Loading item details for {format(missingItemOrders)} cached orders. Rankings will update as they arrive.
     </p>}
     {!complete && <p className={styles.rankingProgress} role="status">Full ranking is still loading. Percentages will appear when complete.</p>}
-    {!products.length ? <div className={styles.rankingEmpty}>{busy || missingItemOrders ? 'Loading product sales…' : 'No products sold in this period.'}</div>
+    {!filtered.length ? <div className={styles.rankingEmpty}>{busy || missingItemOrders ? 'Loading product sales…' : query ? 'No products match your search.' : 'No products sold in this period.'}</div>
       : <div className={styles.rankingLayout}>
         <div className={styles.rankingList} role="group" aria-label="SKU ranking">
           {top.map(productRow)}
@@ -181,8 +179,112 @@ function ProductRanking({ products = [], totalProducts = 0, totalUnits, missingI
   </section>
 }
 
-function OrdersPreview({ shopId, today }) {
+const productLineColors = ['#0f766e', '#456b77', '#748998', '#647f78', '#a0aeb8', '#b7c1c9']
+
+function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState(null)
+  const [showSizes, setShowSizes] = useState(false)
+  const [selectedSku, setSelectedSku] = useState('')
+  const [hover, setHover] = useState(null)
+  const [width, setWidth] = useState(900)
+  const chartRef = useRef(null)
+  const rangeKey = `${from}|${to}`
+
+  useEffect(() => {
+    const element = chartRef.current
+    if (!element) return
+    const measure = () => setWidth(Math.max(640, element.clientWidth))
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    if (ordersBusy) return
+    const controller = new AbortController()
+    void orderCacheRequest({ shopId, from, to, mode: 'product-trends' }, controller.signal)
+      .then(result => { if (!controller.signal.aborted) { setData({ ...result, rangeKey }); setError(null) } })
+      .catch(issue => { if (!controller.signal.aborted) setError({ rangeKey, message: issue.message }) })
+    return () => controller.abort()
+  }, [shopId, from, to, rangeKey, ordersBusy])
+
+  const current = data?.rangeKey === rangeKey && !ordersBusy ? data : null
+  const currentError = error?.rangeKey === rangeKey ? error.message : ''
+  const trend = useMemo(() => buildTopProductSeries(current, {
+    from, to, period, search, showSizes, selectedSku
+  }), [current, from, to, period, search, showSizes, selectedSku])
+  const height = 300
+  const plot = { left: 44, right: 18, top: 20, bottom: 40 }
+  const plotWidth = width - plot.left - plot.right
+  const plotHeight = height - plot.top - plot.bottom
+  const maximum = Math.max(0, ...trend.series.flatMap(series => series.values))
+  const step = Math.max(1, Math.ceil(maximum / 4))
+  const ceiling = step * 4
+  const x = index => plot.left + (trend.buckets.length > 1
+    ? index * plotWidth / (trend.buckets.length - 1) : plotWidth / 2)
+  const y = value => plot.top + plotHeight * (1 - value / ceiling)
+  const tickEvery = Math.max(1, Math.ceil(trend.buckets.length / 6))
+  const format = value => new Intl.NumberFormat('en-US').format(value)
+  const bucketLabel = value => period === 'annually' ? value
+    : new Intl.DateTimeFormat('en-US', { month: 'short',
+      ...(period === 'daily' ? { day: 'numeric' } : { year: 'numeric' }), timeZone: 'UTC' })
+      .format(new Date(`${value}${period === 'monthly' ? '-01' : ''}T00:00:00Z`))
+
+  return <div className={styles.productTrend}>
+    <div className={styles.productTrendOptions}>
+      <label><input type="checkbox" checked={showSizes} onChange={event => { setShowSizes(event.target.checked); setHover(null) }} /> Show sizes</label>
+      {showSizes && !!trend.products.length && <select aria-label="SKU for size breakdown"
+        value={trend.selected?.sku || ''} onChange={event => { setSelectedSku(event.target.value); setHover(null) }}>
+        {trend.products.map(product => <option key={product.sku} value={product.sku}>{product.sku}</option>)}
+      </select>}
+    </div>
+    {currentError && <p className={styles.error} role="alert">{currentError}</p>}
+    <div ref={chartRef} className={styles.chartViewport} aria-busy={!current && !currentError}>
+      {!current ? <div className={styles.chartPlaceholder}>{currentError ? 'Chart unavailable.' : 'Loading product trends…'}</div>
+          : !trend.series.length ? <div className={styles.chartPlaceholder}>{search ? 'No top 5 products match your search.' : 'No products sold in this period.'}</div>
+          : <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img"
+            aria-label={`Top selling products by ${period} period`}
+            onPointerMove={event => {
+              const rect = event.currentTarget.getBoundingClientRect()
+              const pointX = (event.clientX - rect.left) * width / rect.width
+              const index = Math.max(0, Math.min(trend.buckets.length - 1,
+                Math.round((pointX - plot.left) * (trend.buckets.length - 1) / plotWidth)))
+              setHover(trend.buckets.length ? index : null)
+            }} onPointerLeave={() => setHover(null)}>
+            {[0, 1, 2, 3, 4].map(tick => <g key={tick}>
+              <line x1={plot.left} x2={width - plot.right} y1={y(step * tick)} y2={y(step * tick)} className={styles.chartGrid} />
+              <text x={plot.left - 8} y={y(step * tick) + 4} textAnchor="end" className={styles.chartAxis}>{format(step * tick)}</text>
+            </g>)}
+            {trend.series.map((series, index) => <path key={series.key}
+              d={series.values.map((value, pointIndex) => `${pointIndex ? 'L' : 'M'} ${x(pointIndex)} ${y(value)}`).join(' ')}
+              fill="none" stroke={productLineColors[index % productLineColors.length]}
+              strokeWidth={index === 0 ? 2.5 : 1.8} strokeLinecap="round" strokeLinejoin="round" />)}
+            {trend.buckets.length === 1 && trend.series.map((series, index) => <circle key={series.key}
+              cx={x(0)} cy={y(series.values[0])} r="4" fill={productLineColors[index % productLineColors.length]} />)}
+            {trend.buckets.map((bucket, index) => (index % tickEvery === 0 || index === trend.buckets.length - 1) &&
+              <text key={bucket} x={x(index)} y={height - 12} className={styles.chartAxis}
+                textAnchor={index === 0 ? 'start' : index === trend.buckets.length - 1 ? 'end' : 'middle'}>{bucketLabel(bucket)}</text>)}
+            {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={plot.top} y2={y(0)} className={styles.chartCrosshair} />}
+          </svg>}
+      {hover !== null && !!current && trend.buckets[hover] && <div className={styles.chartTooltip}
+        style={{ left: Math.min(x(hover), width - 180), top: 14 }} role="tooltip">
+        <strong>{bucketLabel(trend.buckets[hover])}</strong>
+        {trend.series.map(series => <span key={series.key}>{series.label}: {format(series.values[hover])}</span>)}
+      </div>}
+    </div>
+    {!!trend.series.length && <div className={styles.productTrendLegend} aria-label="Chart series">
+      {trend.series.map((series, index) => <span key={series.key}>
+        <i style={{ background: productLineColors[index % productLineColors.length] }} />{series.label}
+      </span>)}
+    </div>}
+  </div>
+}
+
+function OrdersPreview({ shopId, today, search = '', onUpdated }) {
   const [view, setView] = useState('orders')
+  const [productDisplay, setProductDisplay] = useState('list')
   const [period, setPeriod] = useState('monthly')
   const [fromKey, setFromKey] = useState(() => periodKey(startForPeriod(today, 'monthly'), 'monthly'))
   const [toKey, setToKey] = useState(() => periodKey(today, 'monthly'))
@@ -195,7 +297,10 @@ function OrdersPreview({ shopId, today }) {
   const [hover, setHover] = useState(null)
   const chartRef = useRef(null)
   const refreshOnOpen = useRef(true)
+  const onUpdatedRef = useRef(onUpdated)
   const [width, setWidth] = useState(900)
+
+  useEffect(() => { onUpdatedRef.current = onUpdated }, [onUpdated])
 
   useEffect(() => {
     const element = chartRef.current
@@ -298,6 +403,7 @@ function OrdersPreview({ shopId, today }) {
             completed: windowCount, windowCount, pagesSynced })
         }
       }
+      if (!signal?.aborted) onUpdatedRef.current?.(new Date())
     } catch (err) {
       if (!signal?.aborted) setError(err.message)
     } finally {
@@ -347,6 +453,12 @@ function OrdersPreview({ shopId, today }) {
           <button type="button" className={metric === 'orders' ? styles.metricActive : ''} aria-pressed={metric === 'orders'} onClick={() => { setMetric('orders'); setHover(null) }}>Orders</button>
           <button type="button" className={metric === 'quantity' ? styles.metricActive : ''} aria-pressed={metric === 'quantity'} onClick={() => { setMetric('quantity'); setHover(null) }}>Products Sold</button>
         </div>}
+        {view === 'products' && <div className={styles.metricToggle} role="group" aria-label="Product display">
+          <button type="button" className={productDisplay === 'list' ? styles.metricActive : ''}
+            aria-pressed={productDisplay === 'list'} onClick={() => setProductDisplay('list')}>List</button>
+          <button type="button" className={productDisplay === 'chart' ? styles.metricActive : ''}
+            aria-pressed={productDisplay === 'chart'} onClick={() => setProductDisplay('chart')}>Line Chart</button>
+        </div>}
         <div className={styles.metricToggle} role="group" aria-label="Chart interval">
           {['daily', 'monthly', 'annually'].map(option => <button key={option} type="button" className={period === option ? styles.metricActive : ''}
             aria-pressed={period === option} onClick={() => {
@@ -394,8 +506,10 @@ function OrdersPreview({ shopId, today }) {
     {result && !busy && !error && total === 0 && <p className={styles.chartEmpty}>No {metric === 'orders' ? 'orders' : 'products sold'} in this period.</p>}
     </> : <>
       {error && <p className={styles.error} role="alert">{error}</p>}
-      <ProductRanking products={result?.allProducts || result?.products || []} totalProducts={result?.totalProducts}
-        totalUnits={result?.totalUnits} missingItemOrders={result?.missingItemOrders} busy={busy} />
+      {productDisplay === 'list'
+        ? <ProductRanking products={result?.allProducts || result?.products || []} totalProducts={result?.totalProducts}
+          totalUnits={result?.totalUnits} missingItemOrders={result?.missingItemOrders} busy={busy} search={search} />
+        : <TopProductChart shopId={shopId} from={from} to={to} period={period} search={search} ordersBusy={busy} />}
     </>}
     <p className={styles.chartFootnote}>* Excludes cancelled and unpaid orders.</p>
   </section>
@@ -461,14 +575,14 @@ function StockPreview({ shopId }) {
   </section>
 }
 
-function ShopPreview({ shop, today }) {
+function ShopPreview({ shop, today, search, onUpdated }) {
   const shopId = shop.id
   return <div className={styles.preview}>
-    <OrdersPreview key={'orders-' + shopId} shopId={shopId} today={today} />
+    <OrdersPreview key={'orders-' + shopId} shopId={shopId} today={today} search={search} onUpdated={onUpdated} />
   </div>
 }
 
-export default function SalesSnapshot({ reviewer = false, stockOnly = false }) {
+export default function SalesSnapshot({ reviewer = false, stockOnly = false, search = '', onUpdated }) {
   const [state, setState] = useState({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
 
@@ -509,5 +623,5 @@ export default function SalesSnapshot({ reviewer = false, stockOnly = false }) {
     {!reviewer && <Link href="/dashboard/integrations/shopee">Open Shopee Integration</Link>}
   </section>
   return stockOnly ? <StockPreview key={'stock-' + state.shops[0].id} shopId={state.shops[0].id} />
-    : <ShopPreview shop={state.shops[0]} today={state.today} />
+    : <ShopPreview shop={state.shops[0]} today={state.today} search={search} onUpdated={onUpdated} />
 }

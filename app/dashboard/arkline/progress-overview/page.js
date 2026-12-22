@@ -2153,6 +2153,9 @@ export default function ArklineProgressOverviewPage() {
   const [inventoryError, setInventoryError] = useState('')
   const [inventorySource, setInventorySource] = useState('wms')
   const [inventorySearch, setInventorySearch] = useState('')
+  const [salesSearch, setSalesSearch] = useState('')
+  const [salesRefreshKey, setSalesRefreshKey] = useState(0)
+  const [salesLastRefresh, setSalesLastRefresh] = useState(null)
   const [inventoryCategoryFilter, setInventoryCategoryFilter] = useState('')
   const [inventoryProcurementCategoryFilter, setInventoryProcurementCategoryFilter] = useState('')
   const [inventorySizeFilter, setInventorySizeFilter] = useState('')
@@ -2708,6 +2711,10 @@ export default function ArklineProgressOverviewPage() {
   }, [updateReasons])
 
   function handleClearFilters() {
+    if (view === 'sales') {
+      setSalesSearch('')
+      return
+    }
     if (view === 'inventory') {
       setInventorySearch('')
       setInventoryCategoryFilter('')
@@ -2721,6 +2728,11 @@ export default function ArklineProgressOverviewPage() {
   }
 
   async function handleRefresh() {
+    if (view === 'sales') {
+      setSalesLastRefresh(null)
+      setSalesRefreshKey(current => current + 1)
+      return
+    }
     await refreshRows()
     setMessage(`Refreshed at ${new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`)
   }
@@ -5497,9 +5509,12 @@ export default function ArklineProgressOverviewPage() {
             ) : null}
           </div>
 
-          {view !== 'sales' && !(view === 'inventory' && inventorySource === 'shopee') && <div className={styles.toolbar}>
+          {!(view === 'inventory' && inventorySource === 'shopee') && <div className={styles.toolbar}>
             <div className={styles.filterCluster}>
-              {view !== 'inventory' ? <div className={styles.filterField}>
+              {view === 'sales' ? <div className={styles.filterField}>
+                <span>Search Item</span>
+                <input className={styles.input} value={salesSearch} onChange={(event) => setSalesSearch(event.target.value)} placeholder="Search SKU / name in Top Selling Products" />
+              </div> : view !== 'inventory' ? <div className={styles.filterField}>
                 <span>Product / PO</span>
                 <input
                   className={styles.input}
@@ -5518,14 +5533,17 @@ export default function ArklineProgressOverviewPage() {
                 <button type="button" className={styles.secondaryButton} onClick={() => void handleRefresh()} disabled={loading}>
                   {loading ? 'Refreshing...' : 'Refresh'}
                 </button>
-                {role === 'admin' && view !== 'inventory' ? (
+                {role === 'admin' && view !== 'inventory' && view !== 'sales' ? (
                   <Link className={styles.powerBiButton} href="/arkline-power-bi">
                     BI Report
                   </Link>
                 ) : null}
               </div>
               <div className={styles.messageText}>
-                {loadError || message || `Refreshed at ${lastRefresh.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`}
+                {view === 'sales' ? salesLastRefresh
+                  ? `Refreshed at ${salesLastRefresh.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`
+                  : 'Loading Shopee data…'
+                  : loadError || message || `Refreshed at ${lastRefresh.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`}
               </div>
             </div>
           </div>}
@@ -5536,7 +5554,7 @@ export default function ArklineProgressOverviewPage() {
         ) : loading && view !== 'sales' && !(view === 'inventory' && inventorySource === 'shopee') ? (
           <div className={styles.emptyColumn}>Loading progress snapshot...</div>
         ) : view === 'sales' ? (
-          <SalesSnapshot />
+          <SalesSnapshot key={salesRefreshKey} search={salesSearch} onUpdated={setSalesLastRefresh} />
         ) : view === 'kanban' ? (
           <div className={styles.boardGrid}>
             {BOARD_STATUSES.map((status) => (

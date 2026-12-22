@@ -35,9 +35,7 @@
 .chartEmpty { margin: 0; color: #64748b; font-size: 12px; text-align: center; }
 .chartFootnote { margin: 16px 0 0; color: #64748b; font-size: 11px; line-height: 1.4; }
 .rankingCard { min-width: 0; }
-.rankingHeader { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
-.rankingHeader h3 { margin: 0; color: #0f172a; font-size: 20px; font-weight: 700; }
-.rankingHeader p { margin: 0; color: #64748b; font-size: 13px; }
+.rankingHeader { display: flex; align-items: start; justify-content: flex-end; gap: 16px; }
 .rankingHeader > span { color: #475569; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rankingProgress { margin: 16px 0 0; color: #475569; font-size: 12px; }
 .rankingEmpty { display: grid; min-height: 160px; place-items: center; color: #64748b; font-size: 13px; }
@@ -51,8 +49,15 @@
 .rankingProduct { display: grid; gap: 3px; min-width: 0; }
 .rankingProduct strong { overflow: hidden; color: #0f172a; font-size: 13px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
 .rankingProduct small { overflow: hidden; color: #64748b; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.rankingTrack { height: 5px; margin-top: 5px; border-radius: 99px; background: #e7edf3; }
-.rankingTrack > span { display: block; height: 100%; border-radius: inherit; background: #0f766e; }
+.productTrend { min-width: 0; }
+.productTrendOptions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 4px 0 16px; }
+.productTrendOptions label { display: inline-flex; align-items: center; gap: 8px; color: #334155; font-size: 12px; cursor: pointer; }
+.productTrendOptions input { width: 15px; height: 15px; accent-color: #0f766e; }
+.productTrendOptions select { min-height: 34px; padding: 5px 9px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #0f172a; font: inherit; font-size: 12px; }
+.productTrendOptions input:focus-visible, .productTrendOptions select:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
+.productTrendLegend { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 16px; color: #475569; font-size: 11px; }
+.productTrendLegend span { display: inline-flex; align-items: center; gap: 6px; }
+.productTrendLegend i { width: 12px; height: 3px; border-radius: 2px; }
 .rankingQuantity { color: #0f172a; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
 .sizePanel { align-self: start; min-width: 0; padding: 18px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; }
 .sizePanel > p { margin: 0; color: #64748b; font-size: 13px; }

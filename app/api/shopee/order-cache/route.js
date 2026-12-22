@@ -65,6 +65,12 @@ export async function GET(request) {
   const environment = shopeeEnvironment(config)
   if (!await connectedShop(db, environment, shopId)) return reply({ status: 'shop_unavailable' }, 404)
   const args = { p_environment: environment, p_shop_id: shopId, p_from: from, p_to: to }
+  if (params.get('mode') === 'product-trends') {
+    const { data, error } = await db.rpc('shopee_top_product_trends', args)
+    return error || !Array.isArray(data?.products) || !Array.isArray(data?.points)
+      ? reply({ status: 'cache_unavailable' }, 502)
+      : reply({ status: 'ok', ...data })
+  }
   const [snapshot, ranking] = await Promise.all([
     db.rpc('shopee_order_cache_snapshot', args),
     db.rpc('shopee_order_product_ranking', args)
