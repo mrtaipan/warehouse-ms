@@ -67,6 +67,62 @@ function startForPeriod(today, period) {
   return date.toISOString().slice(0, 10)
 }
 
+function periodKey(date, period) {
+  return period === 'annually' ? date.slice(0, 4) : period === 'monthly' ? date.slice(0, 7) : date
+}
+
+function periodBoundary(key, period, end, today) {
+  if (period === 'daily') return key
+  if (period === 'monthly') {
+    if (!end) return `${key}-01`
+    const [year, month] = key.split('-').map(Number)
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate()
+    return `${key}-${String(lastDay).padStart(2, '0')}` > today ? today : `${key}-${String(lastDay).padStart(2, '0')}`
+  }
+  return end && `${key}-12-31` > today ? today : `${key}-${end ? '12-31' : '01-01'}`
+}
+
+const monthOptions = Array.from({ length: 12 }, (_, index) => ({
+  value: String(index + 1).padStart(2, '0'),
+  label: new Intl.DateTimeFormat('en-US', { month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(2024, index, 1)))
+}))
+
+function PeriodDateField({ label, period, value, today, onChange }) {
+  const [year, month = '01', day = '01'] = value.split('-')
+  const years = Array.from({ length: Number(today.slice(0, 4)) - 2015 + 1 }, (_, index) => String(Number(today.slice(0, 4)) - index))
+  const days = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate()
+  const latestMonth = today.slice(0, 7)
+  const change = (nextYear, nextMonth, nextDay) => {
+    if (period === 'annually') return onChange(nextYear)
+    if (period === 'monthly') {
+      const next = `${nextYear}-${nextMonth}`
+      return onChange(next > latestMonth ? latestMonth : next)
+    }
+    const maxDay = new Date(Date.UTC(Number(nextYear), Number(nextMonth), 0)).getUTCDate()
+    const next = `${nextYear}-${nextMonth}-${String(Math.min(Number(nextDay), maxDay)).padStart(2, '0')}`
+    onChange(next > today ? today : next)
+  }
+  return <div className={styles.dateField} role="group" aria-label={`${label} ${period === 'annually' ? 'year' : period === 'monthly' ? 'month' : 'date'}`}>
+    <span>{label}</span>
+    <div className={styles.dateParts}>
+      {period !== 'annually' && <select aria-label={`${label} month`} value={month}
+        onChange={event => change(year, event.target.value, day)}>
+        {monthOptions.map(option => <option key={option.value} value={option.value}
+          disabled={`${year}-${option.value}` > latestMonth}>{option.label}</option>)}
+      </select>}
+      {period === 'daily' && <select aria-label={`${label} day`} value={day}
+        onChange={event => change(year, month, event.target.value)}>
+        {Array.from({ length: days }, (_, index) => String(index + 1).padStart(2, '0')).map(option =>
+          <option key={option} value={option} disabled={`${year}-${month}-${option}` > today}>{Number(option)}</option>)}
+      </select>}
+      <select aria-label={`${label} year`} value={year}
+        onChange={event => change(event.target.value, month, day)}>
+        {years.map(option => <option key={option} value={option}>{option}</option>)}
+      </select>
+    </div>
+  </div>
+}
+
 function ProductRanking({ products = [], totalProducts = 0, totalUnits, missingItemOrders = 0, busy }) {
   const [selectedSku, setSelectedSku] = useState('')
   const selected = products.find(product => product.sku === selectedSku) || null
@@ -128,8 +184,10 @@ function ProductRanking({ products = [], totalProducts = 0, totalUnits, missingI
 function OrdersPreview({ shopId, today }) {
   const [view, setView] = useState('orders')
   const [period, setPeriod] = useState('monthly')
-  const [from, setFrom] = useState(() => startForPeriod(today, 'monthly'))
-  const [to, setTo] = useState(today)
+  const [fromKey, setFromKey] = useState(() => periodKey(startForPeriod(today, 'monthly'), 'monthly'))
+  const [toKey, setToKey] = useState(() => periodKey(today, 'monthly'))
+  const from = periodBoundary(fromKey, period, false, today)
+  const to = periodBoundary(toKey, period, true, today)
   const [metric, setMetric] = useState('orders')
   const [result, setResult] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -157,7 +215,8 @@ function OrdersPreview({ shopId, today }) {
     try {
       const start = Date.parse(`${range.from}T00:00:00Z`)
       const end = Date.parse(`${range.to}T00:00:00Z`)
-      if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || range.to > today) {
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || range.to > today ||
+        (end - start) / 86400000 > 1095) {
         throw new Error(messages.invalid_period)
       }
       const opening = refreshOnOpen.current
@@ -275,7 +334,7 @@ function OrdersPreview({ shopId, today }) {
 
   return <section className={styles.chartCard} aria-label="Shopee sales snapshot">
     <div className={styles.viewHeader}>
-      <div><h3>{view === 'orders' ? 'Order Trends' : 'Top Selling Products'}</h3>
+      <div><h3>Sales Performance Metrics</h3>
         <p>{view === 'orders' ? 'Orders and products sold over time' : 'Top 5 SKUs by units sold in the selected period'}</p></div>
       <label>View<select value={view} onChange={event => { setView(event.target.value); setHover(null) }}>
         <option value="orders">Order Trends</option>
@@ -291,14 +350,14 @@ function OrdersPreview({ shopId, today }) {
         {['daily', 'monthly', 'annually'].map(option => <button key={option} type="button" className={period === option ? styles.metricActive : ''}
           aria-pressed={period === option} onClick={() => {
             setPeriod(option)
-            setFrom(startForPeriod(today, option))
-            setTo(today)
+            setFromKey(periodKey(startForPeriod(today, option), option))
+            setToKey(periodKey(today, option))
             setHover(null)
           }}>{option === 'annually' ? 'Annually' : option === 'monthly' ? 'Monthly' : 'Daily'}</button>)}
       </div>
       <div className={styles.chartDates}>
-        <label>From<input type="date" value={from} max={to || today} onChange={event => setFrom(event.target.value)} required /></label>
-        <label>To<input type="date" value={to} min={from} max={today} onChange={event => setTo(event.target.value)} required /></label>
+        <PeriodDateField label="From" period={period} value={fromKey} today={today} onChange={setFromKey} />
+        <PeriodDateField label="To" period={period} value={toKey} today={today} onChange={setToKey} />
       </div>
     </div>
     {view === 'orders' ? <>
