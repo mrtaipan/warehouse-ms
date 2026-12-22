@@ -5513,7 +5513,7 @@ export default function ArklineProgressOverviewPage() {
             <div className={styles.filterCluster}>
               {view === 'sales' ? <div className={styles.filterField}>
                 <span>Search Item</span>
-                <input className={styles.input} value={salesSearch} onChange={(event) => setSalesSearch(event.target.value)} placeholder="Search SKU / name in Top Selling Products" />
+                <input className={styles.input} value={salesSearch} onChange={(event) => setSalesSearch(event.target.value)} placeholder="Search product name" />
               </div> : view !== 'inventory' ? <div className={styles.filterField}>
                 <span>Product / PO</span>
                 <input
@@ -5553,7 +5553,7 @@ export default function ArklineProgressOverviewPage() {
           <div className={styles.emptyColumn}>Loading progress snapshot...</div>
         ) : loading && view !== 'sales' && !(view === 'inventory' && inventorySource === 'shopee') ? (
           <div className={styles.emptyColumn}>Loading progress snapshot...</div>
-        ) : view === 'sales' ? (
+        ) : view === 'sales' && role === 'admin' ? (
           <SalesSnapshot key={salesRefreshKey} search={salesSearch} onUpdated={setSalesLastRefresh} />
         ) : view === 'kanban' ? (
           <div className={styles.boardGrid}>

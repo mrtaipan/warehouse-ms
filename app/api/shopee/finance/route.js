@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { shopeeFinanceReader } from '@/lib/shopee/admin'
+import { shopeeAdmin } from '@/lib/shopee/admin'
 import { shopeeConfig, shopeeEnvironment, signedUrl, shopeeRequest } from '@/lib/shopee/client'
 import { getShopeeAccessToken } from '@/lib/shopee/tokens'
 import { dateStartWib, isReadOriginAllowed, wibDate } from '@/lib/shopee/read-utils.mjs'
@@ -20,7 +20,7 @@ const validRange = (from, to) => dateStartWib(from) !== null &&
   (dateStartWib(wibDate()) - dateStartWib(from)) / 86400 <= 1095
 
 async function context() {
-  if (!await shopeeFinanceReader()) return null
+  if (!await shopeeAdmin()) return null
   let config
   try { config = shopeeConfig() } catch { return { error: 'configuration_error' } }
   return { config, db: createAdminClient(), environment: shopeeEnvironment(config) }

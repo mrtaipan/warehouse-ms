@@ -35,28 +35,54 @@
 .chartEmpty { margin: 0; color: #64748b; font-size: 12px; text-align: center; }
 .chartFootnote { margin: 16px 0 0; color: #64748b; font-size: 11px; line-height: 1.4; }
 .rankingCard { min-width: 0; }
-.rankingHeader { display: flex; align-items: start; justify-content: flex-end; gap: 16px; }
-.rankingHeader > span { color: #475569; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rankingCategorized { display: flex; align-items: center; gap: 8px; width: fit-content; margin: 0; color: #334155; font-size: 12px; font-weight: 650; cursor: pointer; }
+.rankingCategorized input { width: 15px; height: 15px; margin: 0; accent-color: #0f766e; }
+.rankingCategorized input:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
 .rankingProgress { margin: 16px 0 0; color: #475569; font-size: 12px; }
 .rankingEmpty { display: grid; min-height: 160px; place-items: center; color: #64748b; font-size: 13px; }
-.rankingLayout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(240px, 1fr); gap: 24px; margin-top: 24px; }
-.rankingList { display: grid; align-content: start; gap: 4px; min-width: 0; }
-.rankingRow { display: grid; grid-template-columns: 24px minmax(0, 1fr) 56px; align-items: center; gap: 12px; width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #0f172a; text-align: left; cursor: pointer; font: inherit; }
-.rankingRow:hover { background: #f8fafc; }
-.rankingSelected { border-color: #cbd5e1; background: #f8fafc; }
-.rankingRow:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
-.rankingIndex { color: #94a3b8; font-size: 12px; font-variant-numeric: tabular-nums; }
-.rankingProduct { display: grid; gap: 3px; min-width: 0; }
-.rankingProduct strong { overflow: hidden; color: #0f172a; font-size: 13px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
-.rankingProduct small { overflow: hidden; color: #64748b; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.rankingLayout { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(220px, .7fr); gap: 24px; margin-top: 8px; }
+.rankingTableWrap { min-width: 0; overflow-x: auto; }
+.rankingTable { width: 100%; min-width: 700px; border-collapse: collapse; color: #0f172a; font-size: 12px; }
+.rankingTable th { padding: 9px 10px; border-bottom: 1px solid #cbd5e1; color: #64748b; font-size: 11px; font-weight: 700; text-align: left; vertical-align: middle; white-space: nowrap; }
+.rankingTable .rankingGmvHeading { text-align: center; vertical-align: middle; }
+.rankingTable td { padding: 9px 10px; border-bottom: 1px solid #e7edf3; vertical-align: middle; }
+.rankingTable tbody tr:hover, .rankingTable .rankingSelected { background: #f8fafc; }
+.rankingTable .rankingBeforeOther td { border-bottom: 0; }
+.rankingTable .rankingOther td { border-bottom-color: #e7edf3; }
+.rankingTable .rankingCategory { background: #e2eaf3; }
+.rankingTable .rankingCategory td { border-bottom-color: #cbd8e6; }
+.rankingTable .rankingCategory td:first-child { border-left: 3px solid #456582; }
+.rankingTable .rankingCategory .rankingGroupName { color: #183550; font-weight: 750; }
+.rankingTable .rankingProcurement { background: #f0f4f8; }
+.rankingTable .rankingProcurement td { border-bottom-color: #dce5ee; }
+.rankingTable .rankingProcurement td:first-child { border-left: 3px solid #91a8bd; }
+.rankingTable .rankingProcurement td:nth-child(2) { padding-left: 36px; }
+.rankingTable .rankingNested { background: #fff; }
+.rankingTable .rankingNested td:nth-child(2) { padding-left: 64px; }
+.rankingIndex { width: 28px; color: #94a3b8; font-variant-numeric: tabular-nums; }
+.rankingExpand { display: grid; width: 28px; height: 28px; padding: 0; place-items: center; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #111827; font: inherit; font-size: 15px; font-weight: 850; line-height: 1; cursor: pointer; }
+.rankingExpand:hover { border-color: #94a3b8; background: #f8fafc; }
+.rankingExpand:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
+.rankingGroupName { color: #22354a; font-size: 12px; font-weight: 700; }
+.rankingOtherLabel { display: grid; gap: 3px; }
+.rankingOtherLabel strong { color: #0f172a; font-size: 12px; }
+.rankingOtherLabel small { color: #64748b; font-size: 11px; }
+.rankingProductButton { display: grid; gap: 3px; width: 100%; min-width: 150px; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.rankingProductButton:focus-visible { outline: 2px solid #0f766e; outline-offset: 3px; }
+.rankingProductButton strong { overflow: hidden; color: #0f172a; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.rankingProductButton small { overflow: hidden; color: #64748b; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.rankingNumber, .rankingNumberMuted { text-align: right !important; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rankingNumber { font-weight: 700; }
+.rankingNumberMuted { color: #64748b; }
+.rankingNote { margin: 10px 0 0; color: #64748b; font-size: 11px; line-height: 1.5; }
 .productTrend { min-width: 0; }
 .productTrend .chartViewport svg { cursor: crosshair; touch-action: pan-y; }
 .productTrend .chartAxis { fill: #64748b; font-size: 12px; font-weight: 600; }
-.productTrend .chartTooltip { width: 218px; max-width: calc(100% - 24px); box-sizing: border-box; overflow-wrap: anywhere; }
-.productTrendTooltipRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.productTrendTooltipRow > span { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.productTrend .chartTooltip { width: 300px; max-width: calc(100% - 24px); box-sizing: border-box; }
+.productTrendTooltipRow { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: 16px; }
+.productTrendTooltipRow > span { display: inline-flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .productTrendTooltipRow i { width: 8px; height: 8px; flex: none; border-radius: 50%; }
-.productTrendTooltipRow b { color: #0f172a; font-variant-numeric: tabular-nums; }
+.productTrendTooltipRow b { color: #0f172a; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .productTrendLineShadow { filter: drop-shadow(0 2px 3px rgb(15 23 42 / 16%)); opacity: .3; }
 .productTrendWeekBoundary { stroke: #8b78b7; stroke-width: 1.5; stroke-dasharray: 5 6; opacity: .6; pointer-events: none; }
 .productTrendWeekLegend { display: inline-flex; align-items: center; gap: 8px; color: #64748b; }
@@ -73,19 +99,28 @@
 .productTrendLegendActive { border-color: #cbd5e1; background: #f8fafc; color: #0f172a; font-weight: 700; }
 .productTrendLegendMuted { opacity: .55; }
 .productTrendLegend i { width: 12px; height: 3px; border-radius: 2px; }
-.rankingQuantity { color: #0f172a; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
 .sizePanel { align-self: start; min-width: 0; padding: 18px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; }
 .sizePanel > p { margin: 0; color: #64748b; font-size: 13px; }
 .sizeHeading { display: grid; gap: 4px; padding-bottom: 14px; border-bottom: 1px solid #e2e8f0; }
 .sizeHeading span { color: #64748b; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 .sizeHeading strong { overflow-wrap: anywhere; color: #0f172a; font-size: 16px; }
 .sizeHeading small { color: #64748b; font-size: 12px; }
-.sizeRows { display: grid; max-height: 300px; overflow-y: auto; }
-.sizeRow, .sizeTotal { display: flex; justify-content: space-between; gap: 16px; padding: 11px 0; color: #334155; font-size: 13px; }
-.sizeRow + .sizeRow { border-top: 1px solid #e2e8f0; }
-.sizeRow strong, .sizeTotal strong { color: #0f172a; font-variant-numeric: tabular-nums; }
-.sizeRow strong small { color: #64748b; font-size: 11px; font-weight: 500; }
-.sizeTotal { border-top: 1px solid #cbd5e1; font-weight: 700; }
+.sizeChart { display: grid; gap: 16px; max-height: 320px; padding: 18px 2px 16px 0; overflow-y: auto; }
+.sizeBarRow { display: grid; gap: 7px; }
+.sizeBarLabels { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; color: #334155; font-size: 12px; font-weight: 700; }
+.sizeBarLabels > span:last-child { display: inline-flex; align-items: baseline; gap: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sizeBarLabels strong { color: #0f172a; font-size: 13px; }
+.sizeBarLabels small { min-width: 36px; color: #64748b; font-size: 11px; font-weight: 500; text-align: right; }
+.sizeBarTrack { height: 9px; overflow: hidden; border-radius: 999px; background: #e7edf3; }
+.sizeBarTrack > span { display: block; height: 100%; border-radius: inherit; background: #0f766e; }
+.sizeBarRow:nth-child(6n+2) .sizeBarTrack > span { background: #4f67a9; }
+.sizeBarRow:nth-child(6n+3) .sizeBarTrack > span { background: #b57838; }
+.sizeBarRow:nth-child(6n+4) .sizeBarTrack > span { background: #91658f; }
+.sizeBarRow:nth-child(6n+5) .sizeBarTrack > span { background: #6d8550; }
+.sizeBarRow:nth-child(6n+6) .sizeBarTrack > span { background: #a45f65; }
+.sizeEmpty { margin: 16px 0; color: #64748b; font-size: 12px; }
+.sizeTotal { display: flex; justify-content: space-between; gap: 16px; padding-top: 13px; border-top: 1px solid #cbd5e1; color: #334155; font-size: 13px; font-weight: 700; }
+.sizeTotal strong { color: #0f172a; font-variant-numeric: tabular-nums; }
 .previewHeading { display: flex; justify-content: space-between; align-items: end; gap: 16px; }
 .previewHeading h2, .panel h2 { margin: 0; font-size: 18px; font-weight: 800; }
 .previewHeading p, .panel > p { margin: 4px 0 0; color: #526078; font-size: 13px; line-height: 1.6; }
@@ -136,12 +171,13 @@
   .viewHeader { align-items: stretch; flex-direction: column; }
   .chartControls { justify-content: flex-start; }
 }
+@media (max-width: 1100px) {
+  .rankingLayout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+}
 @media (max-width: 600px) {
   .chartCard { padding: 16px; }
   .viewPicker { justify-items: stretch; }
   .viewPicker select { width: 100%; }
-  .rankingHeader { flex-wrap: wrap; }
-  .rankingLayout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .chartControls, .chartDates { align-items: stretch; flex-direction: column; }
   .metricToggle { width: fit-content; max-width: 100%; }
   .chartDates { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -158,9 +194,3 @@
   .table td, .table td:nth-last-child(-n+2) { border: 0; padding: 4px 0; text-align: left; }
   .table td::before { content: attr(data-label) ' · '; color: #526078; }
 }
-.rankingQuantity small { display: block; margin-top: 3px; color: #64748b; font-size: 11px; font-weight: 500; }
-.otherRanking { border-top: 1px solid #e2e8f0; }
-.otherRanking summary { list-style: none; }
-.otherRanking summary::-webkit-details-marker { display: none; }
-.otherRanking[open] summary .rankingIndex { transform: rotate(45deg); }
-.otherDetails { padding-left: 14px; border-left: 2px solid #dbe4f0; margin-left: 12px; }

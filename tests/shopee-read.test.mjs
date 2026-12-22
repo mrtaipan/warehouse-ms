@@ -136,14 +136,16 @@ test('cached order enrichment reads SKU, variation size and units in one detail 
     return response({ order_list: ['A', 'B'].map(order_sn => ({
       order_sn, order_status: 'COMPLETED', create_time: Math.floor(Date.now() / 1000),
       item_list: [{ item_id: 123, item_name: 'Hoodie', item_sku: 'ARK-1',
-        model_sku: 'ARK-1-XL', model_name: 'Black / XL', model_quantity_purchased: 2 }]
+        model_sku: 'ARK-1-XL', model_name: 'Black / XL', model_quantity_purchased: 2,
+        model_original_price: 100000, model_discounted_price: 85000 }]
     })) })
   })
   const orders = await readOrderDetails(config, shop, ['A', 'B'])
   assert.equal(orders.length, 2)
   assert.deepEqual(orders[0].items[0], {
     name: 'Hoodie', itemSku: 'ARK-1', itemId: 123, modelId: null,
-    modelSku: 'ARK-1-XL', modelName: 'Black / XL', size: 'XL', quantity: 2
+    modelSku: 'ARK-1-XL', modelName: 'Black / XL', size: 'XL', quantity: 2,
+    originalPrice: 100000, discountedPrice: 85000
   })
 })
 

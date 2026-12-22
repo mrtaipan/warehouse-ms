@@ -1,12 +1,11 @@
 import { NextResponse } from 'next/server'
-import { shopeeFinanceReader } from '@/lib/shopee/admin'
+import { shopeeAdmin } from '@/lib/shopee/admin'
 import { shopeeConfig, shopeeEnvironment } from '@/lib/shopee/client'
 import { getShopeeAccessToken } from '@/lib/shopee/tokens'
 import { readOrderDetails, readOrders } from '@/lib/shopee/read'
 import { dateStartWib, isReadOriginAllowed, orderWindow, wibDate } from '@/lib/shopee/read-utils.mjs'
 import { dateRangeDays } from '@/lib/shopee/order-cache-utils.mjs'
 import { createAdminClient } from '@/utils/supabase/admin'
-import { reviewerSessionValid, REVIEWER_COOKIE } from '@/lib/shopee/reviewer'
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
@@ -20,10 +19,7 @@ const validRange = (from, to) => dateStartWib(from) !== null &&
   dateStartWib(to) !== null && from <= to && to <= wibDate() &&
   (dateStartWib(to) - dateStartWib(from)) / 86400 <= 1095
 
-async function allowed(request) {
-  if (reviewerSessionValid(request.cookies.get(REVIEWER_COOKIE)?.value)) return true
-  return Boolean(await shopeeFinanceReader())
-}
+async function allowed() { return Boolean(await shopeeAdmin()) }
 
 async function connectedShop(db, environment, shopId) {
   const { data, error } = await db.from('shopee_connections').select('shop_id')
@@ -35,6 +31,7 @@ function orderItems(order) {
   return order.items.map(item => ({
     itemId: item.itemId, name: item.name, itemSku: item.itemSku,
     modelSku: item.modelSku, modelName: item.modelName, size: item.size,
+    originalPrice: item.originalPrice, discountedPrice: item.discountedPrice,
     quantity: Number.isFinite(item.quantity) && item.quantity > 0
       ? Math.min(2147483647, Math.floor(item.quantity)) : 0
   }))
@@ -52,8 +49,15 @@ function orderCacheRow(order, environment, shopId, now) {
   }
 }
 
+function directoryProducts(products, metadata) {
+  const names = new Map(metadata.map(row => [row.sku, row.directoryName]))
+  return products.map(product => ({ ...product,
+    name: String(names.get(product.sku) || product.name || 'Unnamed product').trim().toUpperCase()
+  }))
+}
+
 export async function GET(request) {
-  if (!await allowed(request)) return reply({ status: 'unauthorized' }, 403)
+  if (!await allowed()) return reply({ status: 'unauthorized' }, 403)
   let config
   try { config = shopeeConfig() } catch { return reply({ status: 'configuration_error' }, 503) }
   const params = new URL(request.url).searchParams
@@ -67,9 +71,19 @@ export async function GET(request) {
   const args = { p_environment: environment, p_shop_id: shopId, p_from: from, p_to: to }
   if (params.get('mode') === 'product-trends') {
     const { data, error } = await db.rpc('shopee_top_product_trends', args)
-    return error || !Array.isArray(data?.products) || !Array.isArray(data?.points)
+    if (error || !Array.isArray(data?.products) || !Array.isArray(data?.points)) {
+      return reply({ status: 'cache_unavailable' }, 502)
+    }
+    const metadata = await db.rpc('shopee_product_directory_info', { p_products: data.products })
+    return metadata.error || !Array.isArray(metadata.data)
       ? reply({ status: 'cache_unavailable' }, 502)
-      : reply({ status: 'ok', ...data })
+      : reply({ status: 'ok', ...data, products: directoryProducts(data.products, metadata.data) })
+  }
+  if (params.get('mode') === 'product-categories') {
+    const { data, error } = await db.rpc('shopee_order_product_categories', args)
+    return error || !Array.isArray(data)
+      ? reply({ status: 'cache_unavailable' }, 502)
+      : reply({ status: 'ok', categories: data })
   }
   const [snapshot, ranking] = await Promise.all([
     db.rpc('shopee_order_cache_snapshot', args),
@@ -77,12 +91,17 @@ export async function GET(request) {
   ])
   if (snapshot.error || ranking.error || !Array.isArray(snapshot.data?.days) ||
     !Array.isArray(ranking.data?.products)) return reply({ status: 'cache_unavailable' }, 502)
+  const products = ranking.data.allProducts || ranking.data.products
+  const metadata = await db.rpc('shopee_product_directory_info', { p_products: products })
+  if (metadata.error || !Array.isArray(metadata.data)) return reply({ status: 'cache_unavailable' }, 502)
   return reply({ status: 'ok', days: snapshot.data.days,
-    lastSyncedAt: snapshot.data.lastSyncedAt, ...ranking.data })
+    lastSyncedAt: snapshot.data.lastSyncedAt, ...ranking.data,
+    products: directoryProducts(ranking.data.products, metadata.data),
+    allProducts: directoryProducts(products, metadata.data), categories: metadata.data })
 }
 
 export async function POST(request) {
-  if (!await allowed(request)) return reply({ status: 'unauthorized' }, 403)
+  if (!await allowed()) return reply({ status: 'unauthorized' }, 403)
   let config
   try { config = shopeeConfig() } catch { return reply({ status: 'configuration_error' }, 503) }
   if (!isReadOriginAllowed(request.headers.get('origin'), config.redirectUrl, request.url, process.env.NODE_ENV)) {
@@ -95,15 +114,26 @@ export async function POST(request) {
   const db = createAdminClient()
   if (!await connectedShop(db, environment, shopId)) return reply({ status: 'shop_unavailable' }, 404)
 
-  if (body.action === 'enrich-items') {
+  if (body.action === 'enrich-items' || body.action === 'enrich-prices') {
     if (!validRange(body.from, body.to)) return reply({ status: 'invalid_period' }, 400)
-    const from = new Date(dateStartWib(body.from) * 1000).toISOString()
-    const to = new Date((dateStartWib(body.to) + 86400) * 1000).toISOString()
-    const { data: missing, error: queryError } = await db.from('shopee_order_cache')
-      .select('order_sn').eq('environment', environment).eq('shop_id', shopId)
-      .is('items', null).neq('status', 'CANCELLED').neq('status', 'UNPAID')
-      .gte('created_at', from).lt('created_at', to)
-      .order('created_at', { ascending: true }).limit(50)
+    let missing, queryError
+    if (body.action === 'enrich-prices') {
+      const response = await db.rpc('shopee_order_missing_prices', {
+        p_environment: environment, p_shop_id: shopId, p_from: body.from, p_to: body.to
+      })
+      missing = response.data
+      queryError = response.error
+    } else {
+      const from = new Date(dateStartWib(body.from) * 1000).toISOString()
+      const to = new Date((dateStartWib(body.to) + 86400) * 1000).toISOString()
+      const response = await db.from('shopee_order_cache')
+        .select('order_sn').eq('environment', environment).eq('shop_id', shopId)
+        .is('items', null).neq('status', 'CANCELLED').neq('status', 'UNPAID')
+        .gte('created_at', from).lt('created_at', to)
+        .order('created_at', { ascending: true }).limit(50)
+      missing = response.data
+      queryError = response.error
+    }
     if (queryError) return reply({ status: 'cache_unavailable' }, 502)
     if (!missing?.length) return reply({ status: 'ok', processed: 0, hasMore: false })
     try {

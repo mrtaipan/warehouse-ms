@@ -8,7 +8,7 @@ import useArklineAccess from '../use-arkline-access'
 
 export default function ArklineFinancialManagementLayout({ children }) {
   const pathname = usePathname()
-  const { access } = useArklineAccess()
+  const { access, role } = useArklineAccess()
 
   const tabs = [
     {
@@ -21,7 +21,7 @@ export default function ArklineFinancialManagementLayout({ children }) {
       href: '/dashboard/arkline/financial-management/sales-revenue',
       label: 'Sales Revenue',
       exact: false,
-      enabled: access.financialReporting,
+      enabled: role === 'admin',
     },
     {
       href: '/dashboard/arkline/financial-management/live-reporting',

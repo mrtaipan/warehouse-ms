@@ -5,7 +5,6 @@ import { getShopeeAccessToken } from '@/lib/shopee/tokens'
 import { readOrders, readStock } from '@/lib/shopee/read'
 import { isReadOriginAllowed, orderWindow, wibDate } from '@/lib/shopee/read-utils.mjs'
 import { createAdminClient } from '@/utils/supabase/admin'
-import { reviewerSessionValid, REVIEWER_COOKIE } from '@/lib/shopee/reviewer'
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
@@ -14,13 +13,10 @@ function reply(body, status = 200) {
   return NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } })
 }
 
-async function readAllowed(request) {
-  if (reviewerSessionValid(request.cookies.get(REVIEWER_COOKIE)?.value)) return true
-  return Boolean(await shopeeAdmin())
-}
+async function readAllowed() { return Boolean(await shopeeAdmin()) }
 
 export async function GET(request) {
-  if (!await readAllowed(request)) return reply({ status: 'unauthorized' }, 403)
+  if (!await readAllowed()) return reply({ status: 'unauthorized' }, 403)
   let config
   try { config = shopeeConfig() } catch {
     return reply({ status: 'configuration_error', issues: shopeeConfigIssues() }, 503)
@@ -34,7 +30,7 @@ export async function GET(request) {
 }
 
 export async function POST(request) {
-  if (!await readAllowed(request)) return reply({ status: 'unauthorized' }, 403)
+  if (!await readAllowed()) return reply({ status: 'unauthorized' }, 403)
   let config
   try { config = shopeeConfig() } catch { return reply({ status: 'configuration_error' }, 503) }
   if (!isReadOriginAllowed(request.headers.get('origin'), config.redirectUrl, request.url, process.env.NODE_ENV)) {

@@ -7,6 +7,7 @@ import inventoryStyles from './progress-overview.module.css'
 import { aggregateOrderTrend, stockMatrix } from '../../../../lib/shopee/read-utils.mjs'
 import { dateChunks, dateRangeDays, updateStartDate } from '../../../../lib/shopee/order-cache-utils.mjs'
 import { buildTopProductSeries } from '../../../../lib/shopee/product-trend-utils.mjs'
+import { groupSalesProducts } from '../../../../lib/shopee/sales-category-utils.mjs'
 
 const messages = {
   unauthorized: 'Access denied. Check your session.',
@@ -124,59 +125,127 @@ function PeriodDateField({ label, period, value, today, onChange }) {
   </div>
 }
 
-function ProductRanking({ products = [], totalProducts = 0, totalUnits, missingItemOrders = 0, busy, search = '' }) {
+function SizeBreakdownChart({ product }) {
+  const sizes = [...(product.sizes || [])].sort((a, b) => Number(b.quantity || 0) - Number(a.quantity || 0))
+  const maxQty = Math.max(0, ...sizes.map(row => Number(row.quantity || 0)))
+  const total = Number(product.quantity || 0)
+  const format = value => new Intl.NumberFormat('en-US').format(value)
+  const percent = value => total > 0
+    ? `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(100 * Number(value || 0) / total)}%` : '—'
+
+  return <div className={styles.sizePanel}>
+    <div className={styles.sizeHeading}><span>Size breakdown</span><strong>{product.name}</strong></div>
+    {sizes.length ? <div className={styles.sizeChart} aria-label={`Units sold by size for ${product.name}`}>
+      {sizes.map(row => <div key={row.size} className={styles.sizeBarRow}>
+        <div className={styles.sizeBarLabels}><span>{row.size}</span><span><strong>{format(row.quantity)}</strong><small>({percent(row.quantity)})</small></span></div>
+        <div className={styles.sizeBarTrack} aria-hidden="true"><span style={{ width: `${maxQty > 0 ? 100 * Number(row.quantity || 0) / maxQty : 0}%` }} /></div>
+      </div>)}
+    </div> : <p className={styles.sizeEmpty}>No size data for this product.</p>}
+    <div className={styles.sizeTotal}><span>Total units</span><strong>{format(total)}</strong></div>
+  </div>
+}
+
+function ProductRanking({ products = [], categories = [], totalProducts = 0, totalUnits, totalGmv,
+  missingItemOrders = 0, missingPriceOrders = 0, busy, search = '' }) {
   const [selectedSku, setSelectedSku] = useState('')
+  const [showOther, setShowOther] = useState(false)
+  const [categorized, setCategorized] = useState(false)
+  const [expandedGroups, setExpandedGroups] = useState([])
   const query = search.trim().toUpperCase()
   const filtered = products.filter(product => !query || `${product.sku} ${product.name}`.toUpperCase().includes(query))
   const selected = filtered.find(product => product.sku === selectedSku) || null
   const format = value => new Intl.NumberFormat('en-US').format(value)
-  const complete = products.length === Number(totalProducts)
+  const money = value => `Rp\u00a0${new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(value)}`
+  const complete = products.length === Number(totalProducts) && missingItemOrders === 0
   const units = totalUnits != null ? Number(totalUnits) : products.reduce((sum, product) => sum + Number(product.quantity || 0), 0)
+  const gmv = totalGmv == null ? null : Number(totalGmv)
   const top = filtered.slice(0, 5)
   const other = filtered.slice(5)
+  const groups = groupSalesProducts(filtered, categories)
   const otherUnits = other.reduce((sum, product) => sum + Number(product.quantity || 0), 0)
+  const otherGmv = other.every(product => product.gmv != null)
+    ? other.reduce((sum, product) => sum + Number(product.gmv), 0) : null
   const percent = quantity => complete && units > 0
     ? `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(100 * quantity / units)}%` : '—'
-  const sizePercent = (quantity, productTotal) => Number(productTotal) > 0
-    ? `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(100 * Number(quantity || 0) / Number(productTotal))}%` : '—'
+  const gmvPercent = value => complete && missingPriceOrders === 0 && gmv !== null && gmv > 0 && value != null
+    ? `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(100 * Number(value) / gmv)}%` : '—'
+  const expanded = key => expandedGroups.includes(key)
+  const toggleGroup = key => setExpandedGroups(current => current.includes(key)
+    ? current.filter(value => value !== key) : [...current, key])
 
-  function productRow(product, index) {
-    return <button key={product.sku} type="button"
-      className={`${styles.rankingRow} ${selected === product ? styles.rankingSelected : ''}`}
-      aria-pressed={selected === product} onClick={() => setSelectedSku(product.sku)}>
-      <span className={styles.rankingIndex}>{index + 1}</span>
-      <span className={styles.rankingProduct}><strong>{product.name}</strong><small>{product.sku}</small></span>
-      <span className={styles.rankingQuantity}>{format(product.quantity)}<small>{percent(product.quantity)}</small></span>
-    </button>
+  function productRow(product, index, beforeOther = false, nested = false) {
+    return <tr key={product.sku} className={`${selected === product ? styles.rankingSelected : ''} ${beforeOther ? styles.rankingBeforeOther : ''} ${nested ? styles.rankingNested : ''}`.trim()}>
+      <td className={styles.rankingIndex}>{index == null ? '' : index + 1}</td>
+      <td><button type="button" className={styles.rankingProductButton}
+        aria-pressed={selected === product} onClick={() => setSelectedSku(product.sku)}>
+        <strong>{product.name}</strong>
+      </button></td>
+      <td className={styles.rankingNumber}>{format(product.quantity)}</td>
+      <td className={styles.rankingNumberMuted}>{percent(product.quantity)}</td>
+      <td className={styles.rankingNumber}>{product.gmv == null ? '—' : money(product.gmv)}</td>
+      <td className={styles.rankingNumberMuted}>{gmvPercent(product.gmv)}</td>
+    </tr>
   }
 
-  return <section className={styles.rankingCard} aria-label="Products sold by SKU">
-    <div className={styles.rankingHeader}><span>{query ? `${format(filtered.length)} matching SKUs` : totalProducts ? `${format(totalProducts)} SKUs` : '—'}</span></div>
+  function groupRow(group, key, level) {
+    return <tr key={key} className={level === 0 ? styles.rankingCategory : styles.rankingProcurement}>
+      <td className={styles.rankingIndex}><button type="button" className={styles.rankingExpand} aria-expanded={expanded(key)}
+        aria-label={`${expanded(key) ? 'Collapse' : 'Expand'} ${level === 0 ? 'category' : 'procurement category'} ${group.name}`}
+        onClick={() => toggleGroup(key)}>{expanded(key) ? '-' : '+'}</button></td>
+      <td><strong className={styles.rankingGroupName}>{group.name}</strong></td>
+      <td className={styles.rankingNumber}>{format(group.quantity)}</td>
+      <td className={styles.rankingNumberMuted}>{percent(group.quantity)}</td>
+      <td className={styles.rankingNumber}>{group.gmv == null ? '—' : money(group.gmv)}</td>
+      <td className={styles.rankingNumberMuted}>{gmvPercent(group.gmv)}</td>
+    </tr>
+  }
+
+  return <section className={styles.rankingCard} aria-label="Top selling products">
+    <label className={styles.rankingCategorized}><input type="checkbox" checked={categorized}
+      onChange={event => setCategorized(event.target.checked)} /> Categorized</label>
     {missingItemOrders > 0 && <p className={styles.rankingProgress} role="status">
       Loading item details for {format(missingItemOrders)} cached orders. Rankings will update as they arrive.
+    </p>}
+    {missingPriceOrders > 0 && <p className={styles.rankingProgress} role="status">
+      Loading prices for {format(missingPriceOrders)} cached orders. GMV will update as they arrive.
     </p>}
     {!complete && <p className={styles.rankingProgress} role="status">Full ranking is still loading. Percentages will appear when complete.</p>}
     {!filtered.length ? <div className={styles.rankingEmpty}>{busy || missingItemOrders ? 'Loading product sales…' : query ? 'No products match your search.' : 'No products sold in this period.'}</div>
       : <div className={styles.rankingLayout}>
-        <div className={styles.rankingList} role="group" aria-label="SKU ranking">
-          {top.map(productRow)}
-          {complete && other.length > 0 && <details className={styles.otherRanking}>
-            <summary className={styles.rankingRow}>
-              <span className={styles.rankingIndex} aria-hidden="true">+</span>
-              <span className={styles.rankingProduct}><strong>Other</strong><small>{format(other.length)} SKUs · expand for details</small></span>
-              <span className={styles.rankingQuantity}>{format(otherUnits)}<small>{percent(otherUnits)}</small></span>
-            </summary>
-            <div className={styles.otherDetails}>{other.map((product, index) => productRow(product, index + 5))}</div>
-          </details>}
+        <div className={styles.rankingTableWrap}>
+          <table className={styles.rankingTable} aria-label="Top selling products">
+            <thead><tr><th scope="col">#</th><th scope="col">Product</th><th scope="col" className={styles.rankingNumber}>Qty</th>
+              <th scope="col" className={styles.rankingNumber}>Qty %</th><th scope="col" className={styles.rankingGmvHeading}>GMV</th>
+              <th scope="col" className={styles.rankingNumber}>GMV %</th></tr></thead>
+            <tbody>{categorized ? groups.flatMap(group => {
+              const categoryKey = `category:${group.key}`
+              const rows = [groupRow(group, categoryKey, 0)]
+              if (expanded(categoryKey)) for (const procurement of group.procurement) {
+                const procurementKey = `procurement:${procurement.key}`
+                rows.push(groupRow(procurement, procurementKey, 1))
+                if (expanded(procurementKey)) rows.push(...procurement.products.map(product => productRow(product, null, false, true)))
+              }
+              return rows
+            }) : <>{top.map((product, index) => productRow(product, index, index === 4 && complete && other.length > 0))}
+              {complete && other.length > 0 && <tr className={styles.rankingOther}>
+                <td className={styles.rankingIndex}><button type="button" className={styles.rankingExpand}
+                  aria-expanded={showOther} aria-label={`${showOther ? 'Collapse' : 'Expand'} Other products`}
+                  onClick={() => setShowOther(value => !value)}>{showOther ? '-' : '+'}</button></td>
+                <td><span className={styles.rankingOtherLabel}><strong>Other</strong><small>{format(other.length)} products</small></span></td>
+                <td className={styles.rankingNumber}>{format(otherUnits)}</td>
+                <td className={styles.rankingNumberMuted}>{percent(otherUnits)}</td>
+                <td className={styles.rankingNumber}>{otherGmv == null ? '—' : money(otherGmv)}</td>
+                <td className={styles.rankingNumberMuted}>{gmvPercent(otherGmv)}</td>
+              </tr>}
+              {showOther && complete && other.map((product, index) => productRow(product, index + 5))}</>}
+            </tbody>
+          </table>
+          {gmv === null && complete && missingPriceOrders === 0 && <p className={styles.rankingNote}>
+            GMV is unavailable where Shopee does not provide a usable item price, including some bundle deals.
+          </p>}
         </div>
-        <div className={styles.sizePanel}>
-          {selected ? <><div className={styles.sizeHeading}><span>Size breakdown</span><strong>{selected.name}</strong><small>{selected.sku}</small></div>
-            <div className={styles.sizeRows}>{(selected.sizes || []).map(row => <div key={row.size} className={styles.sizeRow}>
-              <span>{row.size}</span><strong>{format(row.quantity)} <small>({sizePercent(row.quantity, selected.quantity)})</small></strong>
-            </div>)}</div>
-            <div className={styles.sizeTotal}><span>Total units</span><strong>{format(selected.quantity)}</strong></div>
-          </> : <p>Select a product to view its size breakdown.</p>}
-        </div>
+        {selected ? <SizeBreakdownChart product={selected} />
+          : <div className={styles.sizePanel}><p>Select a product to view its size breakdown.</p></div>}
       </div>}
   </section>
 }
@@ -314,9 +383,10 @@ function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
       {hover !== null && !!current && trend.buckets[hover] &&
         trend.series.some(series => (!activeKey || series.key === activeKey) && series.values[hover] > 0) &&
         <div className={styles.chartTooltip}
-        style={{ left: Math.max(12, Math.min(x(hover) + 14, width - 230)), top: 14 }} role="tooltip">
+        style={{ left: Math.max(12, Math.min(x(hover) + 14, width - 318)), top: 14 }} role="tooltip">
         <strong>{bucketLabel(trend.buckets[hover])}</strong>
         {trend.series.filter(series => (!activeKey || series.key === activeKey) && series.values[hover] > 0)
+          .sort((a, b) => b.values[hover] - a.values[hover])
           .map((series) => <span key={series.key} className={styles.productTrendTooltipRow}>
             <span><i style={{ background: productLineColors[trend.series.indexOf(series) % productLineColors.length] }} />{series.label}</span>
             <b>{format(series.values[hover])}</b>
@@ -462,6 +532,21 @@ function OrdersPreview({ shopId, today, search = '', onUpdated }) {
             completed: windowCount, windowCount, pagesSynced })
         }
       }
+      if (!signal?.aborted) setBusy(false)
+      let priceRemaining = Number(final.missingPriceOrders) || 0
+      let priceEnriched = 0
+      while (priceRemaining > 0 && !signal?.aborted) {
+        const batch = await orderCacheRequest({ action: 'enrich-prices', shopId, ...range }, signal)
+        if (!batch.processed) break
+        priceEnriched += batch.processed
+        priceRemaining = Math.max(0, priceRemaining - batch.processed)
+        if (priceEnriched % 250 === 0 || !batch.hasMore || priceRemaining === 0) {
+          const current = await orderCacheRequest({ shopId, ...range }, signal)
+          priceRemaining = Number(current.missingPriceOrders) || 0
+          if (!signal?.aborted) setResult({ ...current, complete: current.days.every(day => day.covered),
+            completed: windowCount, windowCount, pagesSynced })
+        }
+      }
       if (!signal?.aborted) onUpdatedRef.current?.(new Date())
     } catch (err) {
       if (!signal?.aborted) setError(err.message)
@@ -494,8 +579,16 @@ function OrdersPreview({ shopId, today, search = '', onUpdated }) {
     ? new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${date}T00:00:00Z`)) : '—'
   const pointLabel = date => period === 'annually' ? date : period === 'monthly'
     ? new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric' }).format(new Date(`${date}-01T00:00:00Z`)) : dateLabel(date)
-  const metricLabel = metric === 'orders' ? 'Orders' : 'Products Sold'
+  const metricLabel = metric === 'orders' ? 'Orders' : 'Products'
   const total = values.reduce((sum, value) => sum + value, 0)
+  const rankedProducts = result?.allProducts || result?.products || []
+  const matchingProducts = search.trim()
+    ? rankedProducts.filter(product => `${product.sku} ${product.name}`.toUpperCase().includes(search.trim().toUpperCase()))
+    : rankedProducts
+  const rankedTotalQty = search.trim()
+    ? matchingProducts.reduce((sum, product) => sum + Number(product.quantity || 0), 0)
+    : Number(result?.totalUnits ?? rankedProducts.reduce((sum, product) => sum + Number(product.quantity || 0), 0))
+  const rankedSkuCount = search.trim() ? matchingProducts.length : Number(result?.totalProducts ?? rankedProducts.length)
 
   return <section className={styles.chartCard} aria-label="Shopee sales snapshot">
     <div className={styles.viewHeader}>
@@ -510,7 +603,7 @@ function OrdersPreview({ shopId, today, search = '', onUpdated }) {
       <div className={styles.chartControls}>
         {view === 'orders' && <div className={styles.metricToggle} role="group" aria-label="Chart metric">
           <button type="button" className={metric === 'orders' ? styles.metricActive : ''} aria-pressed={metric === 'orders'} onClick={() => { setMetric('orders'); setHover(null) }}>Orders</button>
-          <button type="button" className={metric === 'quantity' ? styles.metricActive : ''} aria-pressed={metric === 'quantity'} onClick={() => { setMetric('quantity'); setHover(null) }}>Products Sold</button>
+          <button type="button" className={metric === 'quantity' ? styles.metricActive : ''} aria-pressed={metric === 'quantity'} onClick={() => { setMetric('quantity'); setHover(null) }}>Products</button>
         </div>}
         {view === 'products' && <div className={styles.metricToggle} role="group" aria-label="Product display">
           <button type="button" className={productDisplay === 'list' ? styles.metricActive : ''}
@@ -567,10 +660,15 @@ function OrdersPreview({ shopId, today, search = '', onUpdated }) {
     </div>
     {result && !busy && !error && total === 0 && <p className={styles.chartEmpty}>No {metric === 'orders' ? 'orders' : 'products sold'} in this period.</p>}
     </> : <>
+      <div className={styles.chartSummary}><strong>{result ? format(rankedTotalQty) : '—'}</strong>
+        <span>Total Qty · {result ? `${format(rankedSkuCount)} ${search.trim() ? 'matching ' : ''}products` : '—'} · {dateLabel(from)}–{dateLabel(to)}</span></div>
       {error && <p className={styles.error} role="alert">{error}</p>}
       {productDisplay === 'list'
-        ? <ProductRanking products={result?.allProducts || result?.products || []} totalProducts={result?.totalProducts}
-          totalUnits={result?.totalUnits} missingItemOrders={result?.missingItemOrders} busy={busy} search={search} />
+        ? <ProductRanking products={result?.allProducts || result?.products || []} categories={result?.categories || []}
+          totalProducts={result?.totalProducts}
+          totalUnits={result?.totalUnits} totalGmv={result?.totalGmv}
+          missingItemOrders={result?.missingItemOrders} missingPriceOrders={result?.missingPriceOrders}
+          busy={busy} search={search} />
         : <TopProductChart shopId={shopId} from={from} to={to} period={period} search={search} ordersBusy={busy} />}
     </>}
     <p className={styles.chartFootnote}>* Excludes cancelled and unpaid orders.</p>
@@ -644,7 +742,7 @@ function ShopPreview({ shop, today, search, onUpdated }) {
   </div>
 }
 
-export default function SalesSnapshot({ reviewer = false, stockOnly = false, search = '', onUpdated }) {
+export default function SalesSnapshot({ stockOnly = false, search = '', onUpdated }) {
   const [state, setState] = useState({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
 
@@ -674,7 +772,7 @@ export default function SalesSnapshot({ reviewer = false, stockOnly = false, sea
   if (state.status !== 'ok') return <section className={styles.panel}>
     <h2>{stockOnly ? 'Inventory Snapshot' : 'Sales Snapshot'}</h2>
     <p role="alert">{messages[state.status] || messages.read_failed}</p>
-    {!reviewer && !!state.issues?.length && <ul>{state.issues.map(issue => <li key={issue.name}>
+    {!!state.issues?.length && <ul>{state.issues.map(issue => <li key={issue.name}>
       {issue.name} · {issue.reason === 'missing' ? 'Missing' : 'Invalid format'}
     </li>)}</ul>}
     <button type="button" onClick={retry}>Try again</button>
@@ -682,7 +780,7 @@ export default function SalesSnapshot({ reviewer = false, stockOnly = false, sea
   if (!state.shops.length) return <section className={styles.panel}>
     <h2>{stockOnly ? 'Inventory Snapshot' : 'Sales Snapshot'}</h2>
     <p>No Shopee shop connected.</p>
-    {!reviewer && <Link href="/dashboard/integrations/shopee">Open Shopee Integration</Link>}
+    <Link href="/dashboard/integrations/shopee">Open Shopee Integration</Link>
   </section>
   return stockOnly ? <StockPreview key={'stock-' + state.shops[0].id} shopId={state.shops[0].id} />
     : <ShopPreview shop={state.shops[0]} today={state.today} search={search} onUpdated={onUpdated} />
