@@ -334,30 +334,33 @@ function OrdersPreview({ shopId, today }) {
 
   return <section className={styles.chartCard} aria-label="Shopee sales snapshot">
     <div className={styles.viewHeader}>
-      <div><h3>Sales Performance Metrics</h3>
-        <p>{view === 'orders' ? 'Orders and products sold over time' : 'Top 5 SKUs by units sold in the selected period'}</p></div>
-      <label>View<select value={view} onChange={event => { setView(event.target.value); setHover(null) }}>
-        <option value="orders">Order Trends</option>
-        <option value="products">Top Selling Products</option>
-      </select></label>
-    </div>
-    <div className={styles.chartControls}>
-      {view === 'orders' && <div className={styles.metricToggle} role="group" aria-label="Chart metric">
-        <button type="button" className={metric === 'orders' ? styles.metricActive : ''} aria-pressed={metric === 'orders'} onClick={() => { setMetric('orders'); setHover(null) }}>Orders</button>
-        <button type="button" className={metric === 'quantity' ? styles.metricActive : ''} aria-pressed={metric === 'quantity'} onClick={() => { setMetric('quantity'); setHover(null) }}>Products Sold</button>
-      </div>}
-      <div className={styles.metricToggle} role="group" aria-label="Chart interval">
-        {['daily', 'monthly', 'annually'].map(option => <button key={option} type="button" className={period === option ? styles.metricActive : ''}
-          aria-pressed={period === option} onClick={() => {
-            setPeriod(option)
-            setFromKey(periodKey(startForPeriod(today, option), option))
-            setToKey(periodKey(today, option))
-            setHover(null)
-          }}>{option === 'annually' ? 'Annually' : option === 'monthly' ? 'Monthly' : 'Daily'}</button>)}
+      <div className={styles.viewPicker}>
+        <h3>Sales Performance Metrics</h3>
+        <select aria-label="Sales performance view" value={view}
+          onChange={event => { setView(event.target.value); setHover(null) }}>
+          <option value="orders">Order Trends</option>
+          <option value="products">Top Selling Products</option>
+        </select>
       </div>
-      <div className={styles.chartDates}>
-        <PeriodDateField label="From" period={period} value={fromKey} today={today} onChange={setFromKey} />
-        <PeriodDateField label="To" period={period} value={toKey} today={today} onChange={setToKey} />
+      <div className={styles.chartControls}>
+        {view === 'orders' && <div className={styles.metricToggle} role="group" aria-label="Chart metric">
+          <button type="button" className={metric === 'orders' ? styles.metricActive : ''} aria-pressed={metric === 'orders'} onClick={() => { setMetric('orders'); setHover(null) }}>Orders</button>
+          <button type="button" className={metric === 'quantity' ? styles.metricActive : ''} aria-pressed={metric === 'quantity'} onClick={() => { setMetric('quantity'); setHover(null) }}>Products Sold</button>
+        </div>}
+        <div className={styles.metricToggle} role="group" aria-label="Chart interval">
+          {['daily', 'monthly', 'annually'].map(option => <button key={option} type="button" className={period === option ? styles.metricActive : ''}
+            aria-pressed={period === option} onClick={() => {
+              setPeriod(option)
+              setFromKey(periodKey(startForPeriod(today, option), option))
+              setToKey(periodKey(today, option))
+              setHover(null)
+            }}>{option === 'annually' ? 'Annually' : option === 'monthly' ? 'Monthly' : 'Daily'}</button>)}
+        </div>
+        <div className={styles.chartDates}>
+          <PeriodDateField label="From" period={period} value={fromKey} today={today} onChange={setFromKey} />
+          <span className={styles.dateSeparator} aria-hidden="true">||</span>
+          <PeriodDateField label="To" period={period} value={toKey} today={today} onChange={setToKey} />
+        </div>
       </div>
     </div>
     {view === 'orders' ? <>

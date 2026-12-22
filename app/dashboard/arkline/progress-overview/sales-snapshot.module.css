@@ -1,23 +1,23 @@
 .preview { display: flex; flex-direction: column; gap: 16px; min-width: 0; color: #0f172a; }
 .chartCard { min-width: 0; padding: 20px; border: 1px solid #dbe4f0; border-radius: 14px; background: #fff; }
-.viewHeader { display: flex; align-items: start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
-.viewHeader h3 { margin: 0; color: #0f172a; font-size: 20px; font-weight: 700; }
-.viewHeader p { margin: 6px 0 0; color: #64748b; font-size: 13px; }
-.viewHeader label { display: grid; gap: 4px; color: #64748b; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
-.viewHeader select { min-height: 34px; min-width: 164px; padding: 5px 9px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #0f172a; font: inherit; font-size: 12px; font-weight: 600; letter-spacing: normal; text-transform: none; cursor: pointer; }
-.viewHeader select:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
-.chartControls { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
+.viewHeader { display: flex; align-items: start; justify-content: space-between; gap: 24px; margin-bottom: 16px; }
+.viewPicker { display: grid; justify-items: start; flex: none; gap: 8px; }
+.viewPicker h3 { margin: 0; color: #0f172a; font-size: 20px; font-weight: 700; }
+.viewPicker select { min-height: 34px; min-width: 164px; padding: 5px 9px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #0f172a; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.viewPicker select:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
+.chartControls { display: flex; align-items: end; justify-content: flex-end; flex-wrap: wrap; gap: 12px; min-width: 0; }
 .metricToggle { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border: 1px solid #dbe4f0; border-radius: 8px; background: #f8fafc; }
 .metricToggle button { min-height: 32px; padding: 5px 10px; border: 0; border-radius: 5px; background: transparent; color: #526078; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
 .metricToggle button:hover { color: #0f172a; }
 .metricToggle button.metricActive { background: #0f172a; color: #fff; }
 .metricToggle button:focus-visible, .dateParts select:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
-.chartDates { display: flex; flex-wrap: wrap; gap: 10px; }
+.chartDates { display: flex; align-items: end; gap: 8px; }
+.dateSeparator { display: flex; align-items: center; align-self: end; min-height: 34px; color: #cbd5e1; font-size: 13px; letter-spacing: -2px; }
 .dateField { display: grid; gap: 4px; }
 .dateField > span { color: #64748b; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
 .dateParts { display: flex; gap: 4px; }
 .dateParts select { min-height: 34px; min-width: 0; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #0f172a; font: inherit; font-size: 12px; cursor: pointer; }
-.chartSummary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 22px 0 10px; }
+.chartSummary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 8px 0 10px; }
 .chartSummary strong { color: #0f172a; font-size: 28px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1; }
 .chartSummary span { color: #64748b; font-size: 12px; }
 .chartViewport { position: relative; width: 100%; min-height: 320px; overflow-x: auto; overflow-y: hidden; }
@@ -110,15 +110,20 @@
 .table th { color: #46556b; font-weight: 600; }
 .table th:nth-last-child(-n+2), .table td:nth-last-child(-n+2) { text-align: right; font-variant-numeric: tabular-nums; }
 .table small { display: block; margin-top: 4px; }
+@media (max-width: 1100px) {
+  .viewHeader { align-items: stretch; flex-direction: column; }
+  .chartControls { justify-content: flex-start; }
+}
 @media (max-width: 600px) {
   .chartCard { padding: 16px; }
-  .viewHeader { flex-direction: column; }
-  .viewHeader label, .viewHeader select { width: 100%; }
+  .viewPicker { justify-items: stretch; }
+  .viewPicker select { width: 100%; }
   .rankingHeader { flex-wrap: wrap; }
   .rankingLayout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .chartControls, .chartDates { align-items: stretch; flex-direction: column; }
   .metricToggle { width: fit-content; max-width: 100%; }
   .chartDates { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .dateSeparator { align-self: center; min-height: 0; }
   .dateParts { flex-wrap: nowrap; }
   .dateParts select { flex: 1 1 auto; }
   .dateParts select, .metricToggle button { min-height: 40px; }
