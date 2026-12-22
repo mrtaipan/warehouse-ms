@@ -338,9 +338,15 @@ function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
 function OrdersPreview({ shopId, today, search = '', onUpdated }) {
   const [view, setView] = useState('orders')
   const [productDisplay, setProductDisplay] = useState('list')
-  const [period, setPeriod] = useState('monthly')
-  const [fromKey, setFromKey] = useState(() => periodKey(startForPeriod(today, 'monthly'), 'monthly'))
-  const [toKey, setToKey] = useState(() => periodKey(today, 'monthly'))
+  const [ranges, setRanges] = useState(() => ({
+    orders: { period: 'monthly', fromKey: periodKey(startForPeriod(today, 'monthly'), 'monthly'),
+      toKey: periodKey(today, 'monthly') },
+    products: { period: 'daily', fromKey: today, toKey: today }
+  }))
+  const { period, fromKey, toKey } = ranges[view]
+  const updateRange = patch => setRanges(current => ({ ...current,
+    [view]: { ...current[view], ...patch }
+  }))
   const from = periodBoundary(fromKey, period, false, today)
   const to = periodBoundary(toKey, period, true, today)
   const [metric, setMetric] = useState('orders')
@@ -515,16 +521,19 @@ function OrdersPreview({ shopId, today, search = '', onUpdated }) {
         <div className={styles.metricToggle} role="group" aria-label="Chart interval">
           {['daily', 'monthly', 'annually'].map(option => <button key={option} type="button" className={period === option ? styles.metricActive : ''}
             aria-pressed={period === option} onClick={() => {
-              setPeriod(option)
-              setFromKey(periodKey(startForPeriod(today, option), option))
-              setToKey(periodKey(today, option))
+              updateRange({ period: option,
+                fromKey: view === 'products' && option === 'daily' ? today
+                  : periodKey(startForPeriod(today, option), option),
+                toKey: periodKey(today, option) })
               setHover(null)
             }}>{option === 'annually' ? 'Year' : option === 'monthly' ? 'Month' : 'Day'}</button>)}
         </div>
         <div className={styles.chartDates}>
-          <PeriodDateField label="From" period={period} value={fromKey} today={today} onChange={setFromKey} />
+          <PeriodDateField label="From" period={period} value={fromKey} today={today}
+            onChange={value => updateRange({ fromKey: value })} />
           <span className={styles.dateSeparator} aria-hidden="true">||</span>
-          <PeriodDateField label="To" period={period} value={toKey} today={today} onChange={setToKey} />
+          <PeriodDateField label="To" period={period} value={toKey} today={today}
+            onChange={value => updateRange({ toKey: value })} />
         </div>
       </div>
     </div>
