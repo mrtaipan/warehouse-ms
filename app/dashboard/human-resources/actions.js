@@ -578,31 +578,31 @@ export async function approveLeaveRequest(formData) {
 }
 
 export async function approveBirthdayGiftRequest(formData) {
-  const { supabase, user, isApprover } = await getActorContext()
+  const { supabase, isApprover } = await getActorContext()
 
   if (!isApprover) {
-    throw new Error('Only HRGA approver can update birthday gift requests.')
+    return { ok: false, message: 'Only HRGA approvers can update birthday gift requests.' }
   }
 
   const requestId = String(formData.get('request_id') || '').trim()
   const nextStatus = String(formData.get('next_status') || '').trim().toUpperCase()
+  const sourceType = String(formData.get('source_type') || '').trim().toUpperCase()
 
-  if (!requestId || !['APPROVED', 'REJECTED'].includes(nextStatus)) {
-    throw new Error('Valid request id and status are required.')
+  if (!/^\d+$/.test(requestId) || !['APPROVED', 'REJECTED'].includes(nextStatus)) {
+    return { ok: false, message: 'Valid request id and status are required.' }
   }
 
-  const { error } = await supabase
-    .from('hrga_birthday_gift')
-    .update({
-      status: nextStatus,
-      approved_at: new Date().toISOString(),
-      approved_by: user.id,
-    })
-    .eq('id', requestId)
+  const { error } = await supabase.rpc('hrga_decide_birthday_gift', {
+    p_request_id: Number(requestId),
+    p_next_status: nextStatus,
+    p_source_type: nextStatus === 'APPROVED' ? sourceType : null,
+  })
 
   if (error) {
-    throw new Error(error.message)
+    return { ok: false, message: error.message }
   }
 
   refreshHrgaPages()
+  revalidatePath('/take-requests')
+  return { ok: true, message: nextStatus === 'APPROVED' ? 'Gift approved. Birthday Gift pick task created in Restock.' : 'Gift request rejected.' }
 }

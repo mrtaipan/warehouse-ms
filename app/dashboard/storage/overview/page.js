@@ -1921,7 +1921,7 @@ export default function StorageOverviewPage() {
       storageAccess.storageQueue || storageAccess.shelvingQueue ? ['queueing-area', 'Queue Area'] : null,
       storageAccess.tempSales || storageAccess.tempReturKeeping ? ['temporary-area', 'Temp Area'] : null,
       storageAccess.productLoans ? ['loans', 'Product Loans'] : null,
-      storageAccess.packagingSupplier ? ['packaging-supplies', 'Packaging Supplier'] : null,
+      storageAccess.packagingSupplier ? ['packaging-supplies', 'Packaging Supplies'] : null,
       canViewRejectStorage ? ['reject-storage', 'Reject Storage'] : null,
     ].filter(Boolean),
     [
@@ -2922,6 +2922,8 @@ export default function StorageOverviewPage() {
     name: entry.product_name || '-',
     size: entry.size || '-',
     grade: entry.grade || '-',
+    productKey: JSON.stringify([normalizeFilterValue(entry.product_name), entry.category_id, entry.sub_category_id, entry.item_type_id]),
+    categoryName: getRejectCategoryLabel(entry, categoryById),
     available: normalizeRejectStatus(entry.status) === 'POSTED'
       ? Math.max(0, Number(entry.qty || 0) - Number(releasedRejectQtyById.get(String(entry.id)) || 0))
       : 0,
@@ -7336,7 +7338,7 @@ export default function StorageOverviewPage() {
 
           <div style={{ ...styles.field, ...styles.compactFilterField }}>
             <label style={styles.label}>Group</label>
-            <div style={styles.storageGroupToggleGrid} aria-label="Current stock group filter">
+            <div style={{ ...styles.storageGroupToggleGrid, height: '36px', minHeight: '36px', boxSizing: 'border-box' }} aria-label="Current stock group filter">
               {(lockedStorageGroup ? [lockedStorageGroup] : STORAGE_GROUP_FILTERS).map((groupCode) => {
                 const shortLabel = groupCode === 'ARKLINE' ? 'ARK' : groupCode
                 const isActive = normalizeFilterValue(filters.groupCode) === normalizeFilterValue(groupCode)
@@ -7357,6 +7359,9 @@ export default function StorageOverviewPage() {
                       ...styles.storageGroupToggleButton,
                       ...(isActive ? styles.storageGroupToggleButtonActive : {}),
                       ...(lockedStorageGroup ? styles.storageGroupToggleButtonLocked : {}),
+                      height: '100%',
+                      minHeight: 0,
+                      boxSizing: 'border-box',
                     }}
                     aria-pressed={isActive}
                   >

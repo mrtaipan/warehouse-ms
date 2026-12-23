@@ -13,11 +13,13 @@ export const maxDuration = 60
 const reply = (body, status = 200) => NextResponse.json(body, {
   status, headers: { 'Cache-Control': 'no-store' }
 })
+const cacheError = error => error?.code === '57014'
+  ? reply({ status: 'cache_timeout' }, 504)
+  : reply({ status: 'cache_unavailable' }, 502)
 const validShopId = value => typeof value === 'string' && /^\d+$/.test(value) &&
   Number.isSafeInteger(Number(value))
 const validRange = (from, to) => dateStartWib(from) !== null &&
-  dateStartWib(to) !== null && from <= to && to <= wibDate() &&
-  (dateStartWib(to) - dateStartWib(from)) / 86400 <= 1095
+  dateStartWib(to) !== null && from <= to && to <= wibDate()
 
 async function allowed() { return Boolean(await shopeeAdmin()) }
 
@@ -69,19 +71,28 @@ export async function GET(request) {
   const environment = shopeeEnvironment(config)
   if (!await connectedShop(db, environment, shopId)) return reply({ status: 'shop_unavailable' }, 404)
   const args = { p_environment: environment, p_shop_id: shopId, p_from: from, p_to: to }
+  if (params.get('mode') === 'orders') {
+    const { data, error } = await db.rpc('shopee_order_cache_snapshot', args)
+    if (error) return cacheError(error)
+    return !Array.isArray(data?.days) ? reply({ status: 'cache_unavailable' }, 502)
+      : reply({ status: 'ok', ...data })
+  }
   if (params.get('mode') === 'product-trends') {
     const { data, error } = await db.rpc('shopee_top_product_trends', args)
-    if (error || !Array.isArray(data?.products) || !Array.isArray(data?.points)) {
+    if (error) return cacheError(error)
+    if (!Array.isArray(data?.products) || !Array.isArray(data?.points)) {
       return reply({ status: 'cache_unavailable' }, 502)
     }
     const metadata = await db.rpc('shopee_product_directory_info', { p_products: data.products })
-    return metadata.error || !Array.isArray(metadata.data)
+    if (metadata.error) return cacheError(metadata.error)
+    return !Array.isArray(metadata.data)
       ? reply({ status: 'cache_unavailable' }, 502)
       : reply({ status: 'ok', ...data, products: directoryProducts(data.products, metadata.data) })
   }
   if (params.get('mode') === 'product-categories') {
     const { data, error } = await db.rpc('shopee_order_product_categories', args)
-    return error || !Array.isArray(data)
+    if (error) return cacheError(error)
+    return !Array.isArray(data)
       ? reply({ status: 'cache_unavailable' }, 502)
       : reply({ status: 'ok', categories: data })
   }
@@ -89,11 +100,14 @@ export async function GET(request) {
     db.rpc('shopee_order_cache_snapshot', args),
     db.rpc('shopee_order_product_ranking', args)
   ])
-  if (snapshot.error || ranking.error || !Array.isArray(snapshot.data?.days) ||
+  if (snapshot.error) return cacheError(snapshot.error)
+  if (ranking.error) return cacheError(ranking.error)
+  if (!Array.isArray(snapshot.data?.days) ||
     !Array.isArray(ranking.data?.products)) return reply({ status: 'cache_unavailable' }, 502)
   const products = ranking.data.allProducts || ranking.data.products
   const metadata = await db.rpc('shopee_product_directory_info', { p_products: products })
-  if (metadata.error || !Array.isArray(metadata.data)) return reply({ status: 'cache_unavailable' }, 502)
+  if (metadata.error) return cacheError(metadata.error)
+  if (!Array.isArray(metadata.data)) return reply({ status: 'cache_unavailable' }, 502)
   return reply({ status: 'ok', days: snapshot.data.days,
     lastSyncedAt: snapshot.data.lastSyncedAt, ...ranking.data,
     products: directoryProducts(ranking.data.products, metadata.data),

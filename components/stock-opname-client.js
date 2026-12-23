@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, Download, Plus, Printer, RotateCcw, Trash2, X } from 'lucide-react'
+import { Check, Plus, Printer, RotateCcw, Trash2, X } from 'lucide-react'
 import { createClient } from '@/utils/supabase/browser'
 import styles from './stock-opname-client.module.css'
+import { groupStockOpnameReport } from '@/utils/stock-opname-report.mjs'
 
 const supabase = createClient()
 const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL']
@@ -19,19 +20,6 @@ function errorMessage(error) {
     return 'Stock Opname belum tersedia di database. Jalankan SQL warehouse_stock_opname_arkline.sql terlebih dahulu.'
   }
   return error.message || 'Something went wrong.'
-}
-
-function downloadCsv(rows) {
-  const columns = ['Session', 'Posted', 'Scope', 'Location', 'Type', 'SKU', 'Product', 'Size', 'WMS Qty', 'Physical Qty', 'Difference', 'Reason']
-  const values = rows.map((row) => [sessionCode(row.session_id), dateTime(row.posted_at), row.scope, row.location_name,
-    row.location_type, row.sku_id, row.item_name, row.size, row.system_qty, row.counted_qty, row.variance_qty, row.reason])
-  const csv = [columns, ...values].map((row) => row.map((value) => `"${String(value ?? '').replaceAll('"', '""')}"`).join(',')).join('\r\n')
-  const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `arkline-stock-opname-${new Date().toISOString().slice(0, 10)}.csv`
-  link.click()
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 function printRows(rows, popup) {
@@ -67,6 +55,83 @@ function printRows(rows, popup) {
   doc.body.append(table)
   popup.focus()
   popup.print()
+}
+
+const signed = (value) => `${value > 0 ? '+' : ''}${fmt(value)}`
+const varianceClass = (value) => value > 0 ? styles.positive : value < 0 ? styles.negative : ''
+
+function ReportBalance({ value }) {
+  return <span className={styles.balance}>
+    <span className={styles.balanceMetric}><small>Added</small><span className={styles.positive}>+{fmt(value.added)}</span></span>
+    <span className={styles.balanceMetric}><small>Removed</small><span className={styles.negative}>-{fmt(value.removed)}</span></span>
+    <span className={styles.balanceMetric}><small>Net</small><strong className={varianceClass(value.variance)}>{signed(value.variance)}</strong></span>
+  </span>
+}
+
+function SelectionCheck({ checked, partial = false, onChange, label }) {
+  return <input type="checkbox" className={styles.reportCheck} checked={checked}
+    ref={(node) => { if (node) node.indeterminate = partial }}
+    onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}
+    onChange={onChange} aria-label={label} />
+}
+
+function ModelReport({ models }) {
+  const [expanded, setExpanded] = useState(new Set())
+  const sizes = [...SIZES, ...new Set(models.flatMap((model) => model.sizes.map((size) => size.size))
+    .filter((size) => size && !SIZES.includes(size)))]
+  if (models.some((model) => model.sizes.some((size) => !size.size))) sizes.push('-')
+  const sizeKey = (size) => size.size || '-'
+  const totals = new Map(sizes.map((size) => [size, 0]))
+  let grandTotal = 0
+  for (const model of models) {
+    grandTotal += model.variance
+    for (const size of model.sizes) totals.set(sizeKey(size), (totals.get(sizeKey(size)) || 0) + size.variance)
+  }
+
+  function toggleModel(key) {
+    setExpanded((current) => {
+      const next = new Set(current)
+      if (next.has(key)) next.delete(key); else next.add(key)
+      return next
+    })
+  }
+
+  return <div className={styles.tableScroll}>
+    <table className={`${styles.table} ${styles.matrixTable}`}>
+      <thead><tr><th>SKU / Product</th>{sizes.map((size) => <th key={size}>{size}</th>)}<th className={styles.matrixTotal}>Total</th></tr></thead>
+      {models.map((model) => <tbody key={model.key}>
+        <tr>
+          <th scope="row"><button type="button" className={styles.matrixExpand} aria-expanded={expanded.has(model.key)} onClick={() => toggleModel(model.key)}>
+            <span className={styles.expandMark} aria-hidden="true">{expanded.has(model.key) ? '-' : '+'}</span>
+            <span className={styles.modelIdentity}><span className={styles.matrixName}>{model.name || '-'}</span><span className={styles.matrixSku}>{model.sku || '-'}</span></span>
+          </button></th>
+          {sizes.map((size) => {
+            const entry = model.sizes.find((item) => sizeKey(item) === size)
+            return <td key={size} className={entry ? varianceClass(entry.variance) : ''}>{entry ? signed(entry.variance) : ''}</td>
+          })}
+          <td className={`${styles.matrixTotal} ${varianceClass(model.variance)}`}>{signed(model.variance)}</td>
+        </tr>
+        {expanded.has(model.key) ? <tr><td colSpan={sizes.length + 2} className={styles.matrixDetails}>
+          {model.sizes.map((size) => <details className={styles.sizeGroup} key={size.size}>
+            <summary><strong>Size {size.size || '-'}</strong><ReportBalance value={size} /></summary>
+            <div className={styles.sessionHistory}>
+              {size.sessions.map((session) => <div className={styles.historyEntry} key={session.id}>
+                <div className={styles.historyHeading}><strong>{sessionCode(session.id)}</strong><span>{dateTime(session.postedAt)}</span><ReportBalance value={session} /></div>
+                <div className={styles.tableScroll}><table className={styles.table}>
+                  <thead><tr><th>Location</th><th>WMS</th><th>Physical</th><th className={styles.centerDifference}>Difference</th><th>Reason</th></tr></thead>
+                  <tbody>{session.rows.map((row, index) => <tr key={index}>
+                    <td>{row.location_name || '-'}</td><td>{fmt(row.system_qty)}</td><td>{fmt(row.counted_qty)}</td>
+                    <td className={`${styles.centerDifference} ${varianceClass(row.variance_qty)}`}>{signed(row.variance_qty)}</td><td>{row.reason || '-'}</td>
+                  </tr>)}</tbody>
+                </table></div>
+              </div>)}
+            </div>
+          </details>)}
+        </td></tr> : null}
+      </tbody>)}
+      <tfoot><tr><th>Total</th>{sizes.map((size) => <td key={size} className={varianceClass(totals.get(size))}>{totals.get(size) ? signed(totals.get(size)) : ''}</td>)}<td className={`${styles.matrixTotal} ${varianceClass(grandTotal)}`}>{signed(grandTotal)}</td></tr></tfoot>
+    </table>
+  </div>
 }
 
 export default function StockOpnameClient({ canCount, canPost, currentUserId, onStockChanged }) {
@@ -107,18 +172,23 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
   const [showCreate, setShowCreate] = useState(false)
   const [showAdd, setShowAdd] = useState(false)
   const [showReview, setShowReview] = useState(false)
-  const [showReports, setShowReports] = useState(false)
   const [reviewRows, setReviewRows] = useState([])
   const [reviewLoading, setReviewLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [reportFrom, setReportFrom] = useState('')
-  const [reportTo, setReportTo] = useState('')
   const [reportSku, setReportSku] = useState('')
-  const [reportSessionId, setReportSessionId] = useState('')
   const [reportRows, setReportRows] = useState([])
+  const [reportView, setReportView] = useState('SESSION')
+  const [selectedPrint, setSelectedPrint] = useState(new Set())
+  const [printing, setPrinting] = useState(false)
+  const groupedReportModels = useMemo(() => groupStockOpnameReport(reportRows), [reportRows])
+  const reportModels = useMemo(() => {
+    const query = reportSku.trim().toUpperCase()
+    return groupedReportModels.filter((model) => model.sku.toUpperCase().includes(query) ||
+      model.name.toUpperCase().includes(query))
+  }, [groupedReportModels, reportSku])
   const [reportLoading, setReportLoading] = useState(false)
   const dirty = pendingRemovedIds.length > 0 || items.some((row) => row.is_pending || (drafts[row.id]?.delta ?? '') !== (row.counted_qty == null ? '' : String(Number(row.counted_qty) - Number(row.system_qty))) ||
     (drafts[row.id]?.reason ?? '') !== (row.reason || ''))
@@ -151,14 +221,13 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
   useEffect(() => { refresh() }, [refresh])
 
   useEffect(() => {
-    if (!showSession && !showCreate && !showReview && !showReports) return undefined
+    if (!showSession && !showCreate && !showReview) return undefined
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     const onKeyDown = (event) => {
       if (event.key !== 'Escape' || busy) return
       if (showReview) setShowReview(false)
       else if (showCreate) setShowCreate(false)
-      else if (showReports) setShowReports(false)
       else if (!dirty || window.confirm('Discard unsaved counts?')) {
         setShowSession(false)
         setShowAdd(false)
@@ -170,7 +239,7 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
       document.body.style.overflow = previousOverflow
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [showSession, showCreate, showReview, showReports, dirty, busy])
+  }, [showSession, showCreate, showReview, dirty, busy])
 
   useEffect(() => {
     if (!selectedId) { setLocations([]); setSelectedLocationId(null); return }
@@ -509,61 +578,116 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
     }, 'Empty stock opname session deleted.')
   }
 
-  const reportParams = { p_from: reportFrom || null, p_to: reportTo || null,
-    p_sku: reportSku.trim() || null, p_session_id: reportSessionId ? Number(reportSessionId) : null }
+  const reportParams = { p_from: null, p_to: null, p_sku: null, p_session_id: null }
 
-  async function fetchReport(all = false) {
+  async function fetchReport(all = false, params = reportParams) {
     setReportLoading(true); setError('')
     try {
       const result = []
-      const pageSize = all ? 500 : 100
+      const pageSize = 500
       for (let offset = 0; ; offset += pageSize) {
         const { data, error: loadError } = await supabase.rpc('stock_opname_report', {
-          ...reportParams, p_limit: pageSize, p_offset: offset,
+          ...params, p_limit: pageSize, p_offset: offset,
         })
         if (loadError) throw loadError
         result.push(...(data || []))
-        if (!all || !data || data.length < pageSize) break
+        if (!data || data.length < pageSize) break
         if (result.length >= 20000) throw new Error('Report exceeds 20,000 rows. Narrow the period or SKU before printing.')
       }
-      if (!all) setReportRows(result)
+      if (!all) { setReportRows(result); setSelectedPrint(new Set()) }
       return result
     } catch (loadError) { setError(errorMessage(loadError)); return null }
     finally { setReportLoading(false) }
   }
 
-  async function outputReport(type) {
-    const popup = type === 'print' ? window.open('', '_blank') : null
-    if (type === 'print' && !popup) { setError('Allow pop-ups to print the report.'); return }
-    const rows = await fetchReport(true)
-    if (!rows) { popup?.close(); return }
-    if (!rows.length) { popup?.close(); setError('No posted stock opname records match these filters.'); return }
-    try { if (type === 'csv') downloadCsv(rows); else printRows(rows, popup) }
-    catch (outputError) { setError(errorMessage(outputError)) }
+
+  const postedSessions = sessions.filter((row) => row.status === 'POSTED')
+  const printKeys = reportView === 'SESSION' ? postedSessions.map((row) => String(row.id)) : []
+
+  function togglePrint(keys) {
+    setSelectedPrint((current) => {
+      const next = new Set(current)
+      const remove = keys.every((key) => next.has(key))
+      keys.forEach((key) => { if (remove) next.delete(key); else next.add(key) })
+      return next
+    })
   }
+
+  function changeReportView(view) {
+    if (view === reportView) return
+    setReportView(view)
+    setSelectedPrint(new Set())
+    setError('')
+    if (view === 'MODEL') fetchReport(false)
+  }
+
+  async function printSelected() {
+    if (!selectedPrint.size) return
+    const popup = window.open('', '_blank')
+    if (!popup) { setError('Allow pop-ups to print the report.'); return }
+    setPrinting(true); setError('')
+    try {
+      const rows = []
+      for (const id of selectedPrint) {
+        const result = await fetchReport(true, { p_from: null, p_to: null, p_sku: null, p_session_id: Number(id) })
+        if (!result) { popup.close(); return }
+        rows.push(...result)
+      }
+      if (!rows.length) { popup.close(); setError('No posted records to print.'); return }
+      printRows(rows, popup)
+    } catch (printError) {
+      popup.close(); setError(errorMessage(printError))
+    } finally { setPrinting(false) }
+  }
+  const activeSessionInfo = <p className={styles.tableMeta}>Active sessions: {sessions.filter((row) => ['IN_PROGRESS', 'REVIEW'].includes(row.status)).length}</p>
+  const selectAllCheck = <SelectionCheck label="Select all printable records"
+    checked={printKeys.length > 0 && printKeys.every((key) => selectedPrint.has(key))}
+    partial={printKeys.some((key) => selectedPrint.has(key)) && !printKeys.every((key) => selectedPrint.has(key))}
+    onChange={() => togglePrint(printKeys)} />
 
   return <section className={styles.root} aria-label="Stock Opname">
     <div className={styles.titleRow}>
-      <div><span className={styles.groupLabel}>ARKLINE</span><h2>Stock Opname</h2></div>
+      <div><span className={styles.groupLabel}>ARKLINE</span>
+        <div className={styles.titleIdentity}><h2>Stock Opname</h2>
+          <div className={styles.reportViewToggle} role="group" aria-label="Stock opname view">
+            {['SESSION', 'MODEL'].map((view) => <button key={view} type="button" aria-pressed={reportView === view}
+              disabled={reportLoading || printing} onClick={() => changeReportView(view)}>{view === 'SESSION' ? 'Session' : 'Model'}</button>)}
+          </div>
+        </div>
+      </div>
       <div className={styles.titleActions}>
         <button type="button" className={styles.iconButton} onClick={() => refresh()} disabled={loading || busy} title="Refresh" aria-label="Refresh"><RotateCcw size={17} /></button>
-        <button type="button" className={styles.ghostButton} onClick={() => setShowReports(true)}><Printer size={17} /> Posted reports</button>
+        {reportView === 'SESSION' ? <button type="button" className={`${styles.iconButton} ${styles.printButton}`} onClick={printSelected}
+          disabled={!selectedPrint.size || printing || reportLoading} title="Print selected" aria-label={`Print selected (${selectedPrint.size})`}>
+          <Printer size={17} />{selectedPrint.size ? <span className={styles.printBadge}>{selectedPrint.size}</span> : null}
+        </button> : null}
         {canCount ? <button type="button" className={styles.primaryButton} onClick={() => setShowCreate(true)} disabled={busy}><Plus size={17} /> New session</button> : null}
       </div>
     </div>
-    {error && (!showSession || !selectedSession) && !showCreate && !showReview && !showReports ? <p role="alert" className={styles.error}>{error}</p> : null}
+    {error && (!showSession || !selectedSession) && !showCreate && !showReview ? <p role="alert" className={styles.error}>{error}</p> : null}
     {notice ? <p role="status" className={styles.notice}>{notice}</p> : null}
     {loading ? <p className={styles.empty}>Loading stock opname...</p> : <>
-      <div className={styles.sessionToolbar}><span className={styles.activeBadge}>Active sessions <strong>{sessions.filter((row) => ['IN_PROGRESS', 'REVIEW'].includes(row.status)).length}</strong></span></div>
+      {reportView === 'MODEL' ? <>
+        <div className={styles.modelFilters}>
+          <input className={styles.input} type="search" aria-label="Search SKU or item name" placeholder="Search SKU or item name" value={reportSku} onChange={(event) => setReportSku(event.target.value)} />
+        </div>
+        {reportLoading ? <p className={styles.empty}>Loading...</p> : reportModels.length
+          ? <ModelReport models={reportModels} />
+          : <p className={styles.empty}>No posted stock opname records match these filters.</p>}
+      </> : <>
+      {activeSessionInfo}
       {sessions.length ? <div className={styles.tableScroll}><table className={styles.table}>
-        <thead><tr><th>Session</th><th>Scope</th><th>Started</th><th>Locations</th><th>Items</th><th>Difference</th><th>Status</th></tr></thead>
+        <thead><tr><th className={styles.checkHeader}>{selectAllCheck}</th><th>Session</th><th>Scope</th><th>Started</th><th>Locations</th><th>Items</th><th className={styles.centerDifference}>Difference</th><th>Status</th></tr></thead>
         <tbody>{sessions.map((row) => <tr key={row.id} className={showSession && selectedId === row.id ? styles.selectedRow : ''}>
+          <td>{row.status === 'POSTED' ? <SelectionCheck label={`Select ${sessionCode(row.id)}`}
+            checked={selectedPrint.has(String(row.id))} onChange={() => togglePrint([String(row.id)])} /> : null}</td>
           <td><button type="button" className={styles.sessionLink} onClick={() => openSession(row.id)} aria-haspopup="dialog">{sessionCode(row.id)}</button></td><td>{row.scope}</td><td>{dateTime(row.created_at)}</td>
           <td>{row.completed_locations}/{row.location_count}</td><td>{row.counted_items}/{row.item_count}</td>
-          <td className={styles.num}>+{fmt(row.added_qty)} / -{fmt(row.removed_qty)}</td>
+          <td className={styles.centerDifference}>+{fmt(row.added_qty)} / -{fmt(row.removed_qty)}</td>
           <td><span className={`${styles.status} ${styles[`status${row.status}`]}`}>{row.status.replaceAll('_', ' ')}</span></td>
         </tr>)}</tbody>
       </table></div> : <p className={styles.empty}>No stock opname sessions yet.</p>}
+      </>}
 
       {showSession && selectedSession && typeof document !== 'undefined' ? createPortal(<div className={`${styles.backdrop} ${styles.sessionBackdrop}`}><div className={styles.sessionModal} role="dialog" aria-modal="true" aria-labelledby="so-session-title"><div className={styles.sessionArea}>
         {error ? <p role="alert" className={styles.error}>{error}</p> : null}
@@ -643,18 +767,6 @@ export default function StockOpnameClient({ canCount, canPost, currentUserId, on
         </div>
       </div></div></div>, document.body) : null}
 
-      {showReports && typeof document !== 'undefined' ? createPortal(<div className={styles.backdrop}><div className={styles.reviewModal} role="dialog" aria-modal="true" aria-labelledby="so-reports-title">
-        <div className={styles.modalHead}><h3 id="so-reports-title">Posted reports</h3><button type="button" className={styles.iconButton} onClick={() => setShowReports(false)} aria-label="Close reports"><X size={18} /></button></div>
-        {error ? <p role="alert" className={styles.error}>{error}</p> : null}
-      <div className={styles.reportFilters}>
-        <label>From<input className={styles.input} type="date" value={reportFrom} onChange={(event) => setReportFrom(event.target.value)} /></label>
-        <label>To<input className={styles.input} type="date" value={reportTo} onChange={(event) => setReportTo(event.target.value)} /></label>
-        <label>Session<select className={styles.input} value={reportSessionId} onChange={(event) => setReportSessionId(event.target.value)}><option value="">All posted</option>{sessions.filter((row) => row.status === 'POSTED').map((row) => <option key={row.id} value={row.id}>{sessionCode(row.id)}</option>)}</select></label>
-        <label>SKU<input className={styles.input} type="search" placeholder="Search SKU" value={reportSku} onChange={(event) => setReportSku(event.target.value)} /></label>
-        <div className={styles.reportActions}><button type="button" className={styles.ghostButton} onClick={() => fetchReport(false)} disabled={reportLoading}>Show report</button><button type="button" className={styles.iconButton} onClick={() => outputReport('csv')} disabled={reportLoading} title="Download CSV" aria-label="Download CSV"><Download size={17} /></button><button type="button" className={styles.iconButton} onClick={() => outputReport('print')} disabled={reportLoading} title="Print report" aria-label="Print report"><Printer size={17} /></button></div>
-      </div>
-      {reportLoading ? <p className={styles.empty}>Loading report...</p> : reportRows.length ? <div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Session</th><th>Posted</th><th>Location</th><th>SKU / Product</th><th>Size</th><th className={styles.num}>WMS</th><th className={styles.num}>Physical</th><th className={styles.num}>+ / -</th><th>Reason</th></tr></thead><tbody>{reportRows.map((row, index) => <tr key={`${row.session_id}-${row.location_name}-${row.sku_id}-${row.size}-${index}`}><td>{sessionCode(row.session_id)}</td><td>{dateTime(row.posted_at)}</td><td>{row.location_name}</td><td className={styles.productCell}><strong>{row.sku_id}</strong><span>{row.item_name}</span></td><td>{row.size || '-'}</td><td className={styles.num}>{fmt(row.system_qty)}</td><td className={styles.num}>{fmt(row.counted_qty)}</td><td className={styles.num}>{row.variance_qty > 0 ? '+' : ''}{fmt(row.variance_qty)}</td><td>{row.reason || '-'}</td></tr>)}</tbody></table><p className={styles.reportLimit}>Showing first {reportRows.length} rows. Print or download includes all matching rows.</p></div> : null}
-      </div></div>, document.body) : null}
     </>}
 
     {showCreate && typeof document !== 'undefined' ? createPortal(<div className={styles.backdrop}><div className={styles.modal} role="dialog" aria-modal="true" aria-labelledby="new-so-title">

@@ -19,6 +19,15 @@ const validRange = (from, to) => dateStartWib(from) !== null &&
   dateStartWib(to) !== null && from <= to && to <= wibDate() &&
   (dateStartWib(wibDate()) - dateStartWib(from)) / 86400 <= 1095
 
+function financeFailure(error) {
+  if (error?.message === 'Shopee reauthorization required') return reply({ status: 'reauthorize' }, 409)
+  if (error?.message === 'Invalid Shopee income response') return reply({ status: 'invalid_income_response' }, 502)
+  if (error?.message?.startsWith('Shopee token') || error?.message === 'Shopee connection unavailable') {
+    return reply({ status: 'token_unavailable' }, 502)
+  }
+  return reply({ status: 'read_failed', code: error?.shopeeCode || 'api_error' }, 502)
+}
+
 async function context() {
   if (!await shopeeAdmin()) return null
   let config
@@ -132,8 +141,7 @@ export async function POST(request) {
       }
       return reply({ status: 'ok', next: page.next, count: rows.length })
     } catch (error) {
-      if (error?.message === 'Shopee reauthorization required') return reply({ status: 'reauthorize' }, 409)
-      return reply({ status: 'read_failed', code: error?.shopeeCode || 'api_error' }, 502)
+      return financeFailure(error)
     }
   }
 
@@ -152,7 +160,7 @@ export async function POST(request) {
       const ids = missing.map(row => row.order_sn)
       const response = await shopeeRequest(signedUrl(ctx.config,
         '/api/v2/payment/get_escrow_detail_batch', { shopId, accessToken }), { order_sn_list: ids })
-      if (!Array.isArray(response.response)) return reply({ status: 'invalid_response' }, 502)
+      if (!Array.isArray(response.response)) return reply({ status: 'invalid_detail_response' }, 502)
       const byId = new Map(response.response.map(entry => {
         const view = financeDetailView(entry?.escrow_detail)
         return view ? [view.orderSn, view] : [null, null]
@@ -165,8 +173,7 @@ export async function POST(request) {
       return error ? reply({ status: 'cache_unavailable' }, 502)
         : reply({ status: 'ok', processed, hasMore: missing.length === 20 })
     } catch (error) {
-      if (error?.message === 'Shopee reauthorization required') return reply({ status: 'reauthorize' }, 409)
-      return reply({ status: 'read_failed', code: error?.shopeeCode || 'api_error' }, 502)
+      return financeFailure(error)
     }
   }
   return reply({ status: 'invalid_request' }, 400)

@@ -32,6 +32,8 @@ test('legacy variant SKUs use Directory parent SKU in ranking, trends, and categ
     `)
     await db.exec(await readFile(new URL('../supabase/20261223090000_shopee_product_gmv.sql', import.meta.url), 'utf8'))
     await db.exec(await readFile(new URL('../supabase/20261223120000_shopee_canonical_order_sku.sql', import.meta.url), 'utf8'))
+    await db.exec(await readFile(new URL('../supabase/20261223140000_shopee_ranking_sku_map.sql', import.meta.url), 'utf8'))
+    await db.exec(await readFile(new URL('../supabase/20261223141500_shopee_trends_sku_map.sql', import.meta.url), 'utf8'))
     await db.exec(await readFile(new URL('../supabase/20261223103000_shopee_product_directory_info.sql', import.meta.url), 'utf8'))
 
     const ranking = (await db.query("select public.shopee_order_product_ranking('live','shop','2026-12-20','2026-12-21') as result")).rows[0].result

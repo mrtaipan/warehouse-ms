@@ -1,5 +1,5 @@
 -- Run arkline_reqc_grade_a_new_receipts_only.sql before applying this version.
--- One finalization covers unfinalized receipts for a PO item and receive date.
+-- One finalization covers unfinalized receipts for a PO item (or No-PO SKU) and receive date.
 begin;
 
 create table if not exists public.arkline_reqc_grade_a_finalization_groups (
@@ -123,7 +123,7 @@ begin
       'ready', false, 'reason', 'Grade A was already finalized for these return receipts.');
   end if;
 
-  select bool_and(r.grade_a_finalization_eligible)
+  select bool_and(r.storage_queue_eligible)
   into v_eligible
   from public.arkline_po_item_receipts r
   where r.receipt_group_id = p_receipt_group_id
@@ -133,12 +133,12 @@ begin
     count(*), coalesce(sum(r.received_qty), 0)
   into v_group_ids, v_receipt_count, v_received
   from public.arkline_po_item_receipts r
-  where r.arkline_po_item_id = v_item_id
+  where r.arkline_po_item_id is not distinct from v_item_id
     and r.po_id is not distinct from v_po_id
-    and r.sku_induk = v_sku
+    and r.sku_induk is not distinct from v_sku
     and r.receive_date = v_receive_date
     and r.receipt_type = 'REWORK_RETURN'
-    and r.grade_a_finalization_eligible = v_eligible
+    and r.storage_queue_eligible is not distinct from v_eligible
     and r.source_return_batch_id is not null
     and r.receipt_group_id is not null
     and not exists (
@@ -296,9 +296,12 @@ begin
     raise exception 'Not allowed to finalize Arkline Re-QC Grade A';
   end if;
 
-  -- Serialize concurrent finalizations for the same PO item and receipt date.
+  -- Serialize concurrent finalizations for the same PO item (or No-PO SKU) and receipt date.
   perform pg_advisory_xact_lock(hashtextextended(
-    (select r.arkline_po_item_id::text || ':' || r.receive_date::text
+    (select coalesce(
+       r.arkline_po_item_id::text,
+       'NO_PO:' || coalesce(upper(trim(r.sku_induk)), 'UNKNOWN')
+     ) || ':' || coalesce(r.po_id, '') || ':' || r.receive_date::text
      from public.arkline_po_item_receipts r
      where r.receipt_group_id = p_receipt_group_id
        and r.receipt_type = 'REWORK_RETURN' limit 1), 0));
@@ -357,6 +360,29 @@ declare
   v_cycle_id uuid;
   v_next_cycle_id uuid;
 begin
+  if tg_table_name = 'arkline_po_item_receipts' then
+    if tg_op = 'UPDATE' then
+      if new.storage_qty_stored is distinct from old.storage_qty_stored
+        and row(
+          new.id, new.arkline_po_item_id, new.po_id, new.sku_induk,
+          new.receipt_group_id, new.size, new.received_qty, new.receive_date,
+          new.is_final, new.notes, new.created_by, new.created_at,
+          new.storage_queue_eligible, new.supplier_sj, new.receipt_type,
+          new.source_return_batch_id, new.source_return_batch_line_id,
+          new.round_number
+        ) is not distinct from row(
+          old.id, old.arkline_po_item_id, old.po_id, old.sku_induk,
+          old.receipt_group_id, old.size, old.received_qty, old.receive_date,
+          old.is_final, old.notes, old.created_by, old.created_at,
+          old.storage_queue_eligible, old.supplier_sj, old.receipt_type,
+          old.source_return_batch_id, old.source_return_batch_line_id,
+          old.round_number
+        ) then
+        return new;
+      end if;
+    end if;
+  end if;
+
   if tg_table_name = 'arkline_qc' then
     if tg_op <> 'INSERT' then v_group_id := old.source_receipt_group_id; end if;
     if tg_op <> 'DELETE' then v_next_group_id := new.source_receipt_group_id; end if;

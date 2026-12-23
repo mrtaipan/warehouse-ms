@@ -124,7 +124,6 @@ const BASE_PERMISSION_GROUPS = [
       { key: 'home', label: 'People Management', description: 'Overview HRGA untuk melihat people data dan request panel.', actions: ['view'] },
       { key: 'announcement', label: 'Announcement', description: 'Kelola broadcast pengumuman internal perusahaan.', actions: ['view', 'add', 'edit', 'delete'] },
       { key: 'people', label: 'People Directory', description: 'Lihat dan ubah data employee directory.', actions: ['view', 'edit'] },
-      { key: 'public_request_links', label: 'Public Request Links', description: 'Buat dan kelola link request publik untuk employee.', actions: ['view', 'edit'] },
       { key: 'benefits', label: 'Benefits Hub', description: 'Lihat panel leave request, birthday gift request, dan reimbursement claims untuk kebutuhan HRGA.', actions: ['view'] },
       { key: 'penalty_points', label: 'Penalty Points', description: 'Lihat dan kelola poin penalty karyawan per periode 3 bulan.', actions: ['view', 'add', 'edit', 'delete'] },
     ],

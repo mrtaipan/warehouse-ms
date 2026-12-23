@@ -257,9 +257,16 @@ function formatTakeFromLabel(value) {
 async function fetchOpenRequests() {
   let result = await supabase
     .from(TAKE_REQUESTS_TABLE)
-    .select('id, requester_user_id, requester_name, item_name, size, qty, take_from, storage_id, search_term, source_type, note, created_at')
+    .select('id, requester_user_id, requester_name, item_name, size, qty, take_from, storage_id, search_term, source_type, note, created_at, birthday_gift_request_id')
     .eq('request_status', 'open')
     .order('created_at', { ascending: false })
+
+  if (result.error && ['42703', 'PGRST204'].includes(result.error.code) && /birthday_gift_request_id/i.test(result.error.message)) {
+    result = await supabase.from(TAKE_REQUESTS_TABLE)
+      .select('id, requester_user_id, requester_name, item_name, size, qty, take_from, storage_id, search_term, source_type, note, created_at')
+      .eq('request_status', 'open')
+      .order('created_at', { ascending: false })
+  }
 
   if (result.error && ['42703', 'PGRST204'].includes(result.error.code) && /requester_user_id/i.test(result.error.message)) {
     result = await supabase
@@ -270,7 +277,7 @@ async function fetchOpenRequests() {
   }
 
   if (result.error) throw result.error
-  return result.data || []
+  return (result.data || []).filter((row) => !row.birthday_gift_request_id)
 }
 
 async function refreshMissingRequestLocations(rows = []) {

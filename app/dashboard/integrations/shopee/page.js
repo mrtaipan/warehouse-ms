@@ -32,6 +32,7 @@ export default async function ShopeePage({ searchParams }) {
     <Link href="/dashboard">← Dashboard</Link>
     <h1>Integrasi Shopee</h1>
     <p>Kelola koneksi toko Shopee untuk Warehouse MS.</p>
+    <p><Link href="/dashboard/integrations/tiktok">Lihat integrasi stok TikTok Shop / Tokopedia →</Link></p>
     <section className={styles.panel}>
       <h2>Koneksi toko</h2>
       {status && <p role="status">{messages[status] || stageMessage || 'Status tidak dikenal.'}</p>}

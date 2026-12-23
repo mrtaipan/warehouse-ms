@@ -1017,7 +1017,21 @@ function normalizeArklinePo(row) {
   return {
     id: String(row.po_id || row.id || poNumber).trim().toUpperCase(),
     po_number: String(poNumber).trim().toUpperCase(),
+    status: String(row.status || '').trim(),
+    include_ppn: row.include_ppn !== false,
+    finance_resolved: row.finance_resolved === true,
   }
+}
+
+function normalizeArklineProgressStatus(value) {
+  const normalized = String(value || '').trim().toUpperCase()
+  if (normalized === 'COMPLETED') return 'Completed'
+  if (['ON PROGRESS', 'IN PROGRESS', 'ONGOING'].includes(normalized)) return 'On Progress'
+  return 'Initiated'
+}
+
+function isPaidArklinePayment(row) {
+  return String(row?.status || '').trim().toUpperCase() === 'PAID' || Boolean(row?.paid_at)
 }
 
 function normalizeArklinePoItem(row, productsById, poLabel) {
@@ -1565,14 +1579,17 @@ function buildModelRowsForSource(source, unloadRows, qcItems) {
   return Array.from(rowMap.values()).sort((a, b) => getModelKey(a.model_name, a.model_color).localeCompare(getModelKey(b.model_name, b.model_color)))
 }
 
-function ReceivingModePicker({ qcMode, reQcSource, isMobileLayout, onModeChange, onReQcSourceChange }) {
+function ReceivingModePicker({ qcMode, reQcSource, arklinePlannerMode, isMobileLayout, onModeChange, onReQcSourceChange, onArklinePlannerModeChange }) {
   const [menuOpen, setMenuOpen] = useState(false)
+  const [arklineMenuOpen, setArklineMenuOpen] = useState(false)
   const menuRef = useRef(null)
+  const arklineMenuRef = useRef(null)
 
   useEffect(() => {
     if (!menuOpen) return undefined
     function closeOnOutsideClick(event) {
       if (!menuRef.current?.contains(event.target)) setMenuOpen(false)
+      if (!arklineMenuRef.current?.contains(event.target)) setArklineMenuOpen(false)
     }
     function closeOnEscape(event) {
       if (event.key === 'Escape') setMenuOpen(false)
@@ -1588,19 +1605,49 @@ function ReceivingModePicker({ qcMode, reQcSource, isMobileLayout, onModeChange,
   return (
     <div style={styles.modeSwitchRow}>
       <div style={{ ...styles.modeRow, width: isMobileLayout ? '100%' : 'auto' }}>
-        {[
-          ['regular', 'QC Reguler'],
-          ['arkline', 'QC Arkline'],
-        ].map(([mode, label]) => (
+        <button
+          type="button"
+          onClick={() => { setMenuOpen(false); setArklineMenuOpen(false); onModeChange('regular') }}
+          style={{ ...styles.modeButton, ...(qcMode === 'regular' ? styles.modeButtonActive : {}), ...(isMobileLayout ? { flex: 1 } : {}) }}
+        >
+          QC Reguler
+        </button>
+        <div ref={arklineMenuRef} style={{ position: 'relative', display: 'flex', ...(isMobileLayout ? { flex: 1 } : {}) }}>
           <button
-            key={mode}
             type="button"
-            onClick={() => { setMenuOpen(false); onModeChange(mode) }}
-            style={{ ...styles.modeButton, ...(qcMode === mode ? styles.modeButtonActive : {}), ...(isMobileLayout ? { flex: 1 } : {}) }}
+            aria-haspopup="menu"
+            aria-expanded={arklineMenuOpen}
+            onClick={() => { setMenuOpen(false); setArklineMenuOpen((open) => !open) }}
+            style={{ ...styles.modeButton, ...(qcMode === 'arkline' ? styles.modeButtonActive : {}), ...(isMobileLayout ? { width: '100%' } : {}) }}
           >
-            {label}
+            QC Arkline
           </button>
-        ))}
+          {arklineMenuOpen ? (
+            <div role="menu" aria-label="QC Arkline source" style={styles.reQcMenu}>
+              {[
+                ['po', 'QC PO Based'],
+                ['product', 'QC Product Based'],
+              ].map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={qcMode === 'arkline' && arklinePlannerMode === value}
+                  onClick={() => {
+                    if (qcMode !== 'arkline' || arklinePlannerMode !== value) {
+                      onArklinePlannerModeChange(value)
+                      if (qcMode !== 'arkline') onModeChange('arkline')
+                    }
+                    setArklineMenuOpen(false)
+                  }}
+                  style={{ ...styles.reQcMenuOption, ...(qcMode === 'arkline' && arklinePlannerMode === value ? styles.reQcMenuOptionActive : {}) }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
         <div ref={menuRef} style={{ position: 'relative', display: 'flex', ...(isMobileLayout ? { flex: 1 } : {}) }}>
           <button
             type="button"
@@ -1664,6 +1711,8 @@ export default function QcReceivingPage() {
   const [arklineMaterialsDirectory, setArklineMaterialsDirectory] = useState([])
   const [arklineReworkReceipts, setArklineReworkReceipts] = useState([])
   const [arklineReturnBatches, setArklineReturnBatches] = useState([])
+  const [arklineInitialReceipts, setArklineInitialReceipts] = useState([])
+  const [arklinePaidPayments, setArklinePaidPayments] = useState([])
   const [qcItems, setQcItems] = useState([])
   const [qcMembers, setQcMembers] = useState([])
   const [qcMode, setQcMode] = useState('regular')
@@ -1686,6 +1735,11 @@ export default function QcReceivingPage() {
   const [showArklineProductOptions, setShowArklineProductOptions] = useState(false)
   const [selectedArklinePoId, setSelectedArklinePoId] = useState('')
   const [selectedArklinePoItemKey, setSelectedArklinePoItemKey] = useState('')
+  const [arklinePoQcReceivedItemIds, setArklinePoQcReceivedItemIds] = useState([])
+  const [arklinePoQcReceivedItemsLoading, setArklinePoQcReceivedItemsLoading] = useState(false)
+  const [arklinePoQcSources, setArklinePoQcSources] = useState([])
+  const [selectedArklinePoQcSourceId, setSelectedArklinePoQcSourceId] = useState('')
+  const [arklinePoQcSourceLoading, setArklinePoQcSourceLoading] = useState(false)
   const [selectedArklineReworkSourceId, setSelectedArklineReworkSourceId] = useState('')
   const [modelRows, setModelRows] = useState([])
   const [allocationOpenRows, setAllocationOpenRows] = useState({})
@@ -1787,6 +1841,8 @@ export default function QcReceivingPage() {
         { data: arklineQcRows, error: arklineQcError },
         { data: reworkReceiptRows, error: reworkReceiptError },
         { data: returnBatchRows, error: returnBatchError },
+        { data: initialReceiptRows },
+        { data: financePaymentRows },
         { data: memberRows, error: memberError },
         { data: rolePermissionRows, error: rolePermissionError },
         { data: catalogData, error: catalogError },
@@ -1835,7 +1891,16 @@ export default function QcReceivingPage() {
           .order('receive_date', { ascending: false }),
         supabase
           .from('arkline_qc_return_batches')
-          .select('id, return_number, round_number, status, sku_induk, model_name_snapshot, po_id'),
+          .select('id, return_number, round_number, status, sku_induk, model_name_snapshot, po_id, arkline_po_item_id, short_qty'),
+        supabase
+          .from('arkline_po_item_receipts')
+          .select('arkline_po_item_id, received_qty')
+          .eq('receipt_type', 'INITIAL'),
+        supabase
+          .from('arkline_payment')
+          .select('po_number, amount, status, paid_at')
+          .eq('payment_basis', 'PO_BASED')
+          .eq('po_source_type', 'GARMENT'),
         supabase
           .from('dir_user_profiles')
           .select('id, email, display_name, role, is_qc_active, qc_active_date')
@@ -1897,6 +1962,8 @@ export default function QcReceivingPage() {
       setArklineQcItems(arklineQcRows || [])
       setArklineReworkReceipts(reworkReceiptRows || [])
       setArklineReturnBatches(returnBatchRows || [])
+      setArklineInitialReceipts(initialReceiptRows || [])
+      setArklinePaidPayments(financePaymentRows || [])
       setQcMembers(eligibleMembers)
       setArklineProducts((arklineProductResult.data || []).map(normalizeArklineProduct).filter(Boolean))
       setArklinePurchaseOrders((arklinePoResult.data || []).map(normalizeArklinePo).filter(Boolean))
@@ -2141,14 +2208,65 @@ export default function QcReceivingPage() {
       ),
     [arklinePoItems, reworkPoItemIds]
   )
+  const financeSettledArklinePoIds = useMemo(() => {
+    const receivedQtyByItem = new Map()
+    arklineInitialReceipts.forEach((receipt) => {
+      const itemId = String(receipt.arkline_po_item_id || '')
+      if (!itemId) return
+      receivedQtyByItem.set(itemId, Number(receivedQtyByItem.get(itemId) || 0) + Number(receipt.received_qty || 0))
+    })
+    const shortQtyByItem = new Map()
+    arklineReturnBatches.forEach((batch) => {
+      const itemId = String(batch.arkline_po_item_id || '')
+      if (!itemId) return
+      shortQtyByItem.set(itemId, Number(shortQtyByItem.get(itemId) || 0) + Number(batch.short_qty || 0))
+    })
+    const paidByPo = new Map()
+    arklinePaidPayments.filter(isPaidArklinePayment).forEach((payment) => {
+      const poId = String(payment.po_number || '').trim().toUpperCase()
+      if (!poId) return
+      paidByPo.set(poId, Number(paidByPo.get(poId) || 0) + Number(payment.amount || 0))
+    })
+
+    return new Set(arklinePurchaseOrders.filter((po) => {
+      const items = arklinePoItems.filter((item) => String(item.po_id || '').trim().toUpperCase() === po.id)
+      if (!items.length) return false
+      let completedItems = 0
+      let hasReceipts = false
+      let financeDue = 0
+      items.forEach((item) => {
+        const itemId = String(item.id || '')
+        const totalQty = Number(item.total_qty || 0)
+        const actualQty = receivedQtyByItem.has(itemId) ? Number(receivedQtyByItem.get(itemId)) : Number(item.actual_qty || 0)
+        const shortQty = Number(shortQtyByItem.get(itemId) || 0)
+        const savedStatus = normalizeArklineProgressStatus(item.status)
+        const itemStatus = savedStatus === 'Completed' || (totalQty > 0 && actualQty >= totalQty)
+          ? 'Completed'
+          : actualQty > 0
+            ? 'On Progress'
+            : savedStatus
+        if (itemStatus === 'Completed') completedItems += 1
+        if (actualQty > 0) hasReceipts = true
+        const financeQty = itemStatus === 'Initiated' ? totalQty : Math.max(actualQty - shortQty, 0)
+        financeDue += financeQty * Number(item.price || 0)
+      })
+      const boardStatus = completedItems === items.length ? 'Completed' : hasReceipts ? 'On Progress' : normalizeArklineProgressStatus(po.status)
+      const dueWithPpn = Math.round(financeDue * (po.include_ppn ? 1.11 : 1))
+      const paid = Math.round(Number(paidByPo.get(po.id) || 0))
+      const outstanding = Math.max(dueWithPpn - paid, 0)
+      return boardStatus === 'Completed' && dueWithPpn > 0 && (outstanding === 0 || po.finance_resolved)
+    }).map((po) => po.id))
+  }, [arklineInitialReceipts, arklinePaidPayments, arklinePoItems, arklinePurchaseOrders, arklineReturnBatches])
   const visibleArklinePoOptions = useMemo(
     () => qcMode === 're_qc'
       ? [
           ...arklinePoOptions.filter((po) => reworkPoIds.has(String(po.id).trim().toUpperCase())),
           ...(arklineReworkReceipts.some((receipt) => !receipt.po_id && !receipt.arkline_po_item_id) ? [{ id: '__NO_PO__', po_number: 'No PO' }] : []),
         ]
-      : arklinePoOptions,
-    [arklinePoOptions, arklineReworkReceipts, qcMode, reworkPoIds]
+      : qcMode === 'arkline'
+        ? arklinePoOptions.filter((po) => !financeSettledArklinePoIds.has(po.id))
+        : arklinePoOptions,
+    [arklinePoOptions, arklineReworkReceipts, qcMode, reworkPoIds, financeSettledArklinePoIds]
   )
   const arklinePoItemOptions = useMemo(() => {
     if (qcMode === 're_qc' && selectedArklinePoId === '__NO_PO__') {
@@ -2177,6 +2295,8 @@ export default function QcReceivingPage() {
     }
 
     const poId = String(selectedArklinePo.id).trim().toUpperCase()
+    const receivedItemIds = new Set(arklinePoQcReceivedItemIds.map(String))
+    const shouldRequireReceipt = qcMode === 'arkline' && arklinePlannerMode === 'po' && arklineQcTarget === 'garment'
 
     return arklinePoItems
       .filter((row) => {
@@ -2185,14 +2305,18 @@ export default function QcReceivingPage() {
         )
           .trim()
           .toUpperCase()
-        return candidatePoId === poId && (qcMode !== 're_qc' || reworkPoItemIds.has(String(row.id || '')))
+        return candidatePoId === poId &&
+          (qcMode !== 're_qc' || reworkPoItemIds.has(String(row.id || ''))) &&
+          (!shouldRequireReceipt || receivedItemIds.has(String(row.id || '')))
       })
       .map((row) => normalizeArklinePoItem(row, arklineProductsById, selectedArklinePo.po_number))
       .filter(Boolean)
       .sort((a, b) => a.model_name.localeCompare(b.model_name))
-  }, [arklinePoItems, arklineProducts, arklineProductsById, arklineReturnBatches, arklineReworkReceipts, qcMode, reworkPoItemIds, selectedArklinePo, selectedArklinePoId])
+  }, [arklinePoItems, arklinePoQcReceivedItemIds, arklineProducts, arklineProductsById, arklineReturnBatches, arklinePlannerMode, arklineQcTarget, arklineReworkReceipts, qcMode, reworkPoItemIds, selectedArklinePo, selectedArklinePoId])
   const selectedArklinePoItem =
     arklinePoItemOptions.find((item) => item.key === selectedArklinePoItemKey) || null
+  const selectedArklinePoQcSource =
+    arklinePoQcSources.find((source) => source.source_key === selectedArklinePoQcSourceId) || null
   const isMaterialQcMode = qcMode === 'arkline' && arklinePlannerMode === 'po' && arklineQcTarget === 'material'
   const eligibleMaterialQcIds = useMemo(
     () => new Set(arklineMaterialsDirectory
@@ -2369,7 +2493,13 @@ export default function QcReceivingPage() {
               String(item.arkline_po_item_id || '').trim() === selectedArklinePoItemId &&
               (isReQcMode && selectedArklineReworkSourceId
                 ? String(item.source_receipt_group_id || '') === selectedArklineReworkSourceId
-                : !item.source_receipt_group_id && String(item.qc_type || 'INITIAL').toUpperCase() !== 'RE_QC')
+                : selectedArklinePoQcSource
+                  ? item.source_type === selectedArklinePoQcSource.source_type &&
+                    String(item.source_size || '').trim().toUpperCase() === String(selectedArklinePoQcSource.size || '').trim().toUpperCase() &&
+                    (selectedArklinePoQcSource.source_type === 'PO_RECEIPT_QUEUE'
+                      ? String(item.source_receipt_group_id || '') === String(selectedArklinePoQcSource.receipt_group_id || '')
+                      : String(item.source_rack_location_id || '') === String(selectedArklinePoQcSource.rack_location_id || ''))
+                  : !item.source_type && !item.source_receipt_group_id && String(item.qc_type || 'INITIAL').toUpperCase() !== 'RE_QC')
           )
         : []
     : selectedSourceId
@@ -2410,6 +2540,25 @@ export default function QcReceivingPage() {
           Boolean(selectedSourceCoverage?.sourceRowsClosed),
       }
     : selectedSourceCoverage
+  const regularGrnUnallocatedSummary = (() => {
+    if (qcMode !== 'regular' || !selectedInboundId || sourceLoading || !sourceOptions.length) return null
+
+    let sourceCount = 0
+    let qty = 0
+    sourceOptions.forEach((source) => {
+      const isActiveDraft = source.key === selectedSourceKey && modelRows.length > 0
+      const rows = isActiveDraft ? modelRows : buildModelRowsForSource(source, unloadRows, qcItems)
+      const plannedQty = getModelRowsQuantitySummary(rows).qcInQty
+      const allocatedQty = rows.reduce((sum, row) => sum + getAllocationTotalForRow(row), 0)
+      const remainingQty = Math.max(0, Number(plannedQty || 0) - Number(allocatedQty || 0))
+      if (remainingQty <= 0) return
+
+      sourceCount += 1
+      qty += remainingQty
+    })
+
+    return { sourceCount, qty }
+  })()
   const isSelectedSourceStarted =
     isArklineMode && !isReQcMode && arklinePlannerMode === 'product'
       ? currentPlanRows.some((item) => item.status !== 'queued' && item.status !== 'done')
@@ -2465,6 +2614,11 @@ export default function QcReceivingPage() {
     setShowArklineProductOptions(false)
     setSelectedArklinePoId('')
     setSelectedArklinePoItemKey('')
+    setArklinePoQcReceivedItemIds([])
+    setArklinePoQcReceivedItemsLoading(false)
+    setArklinePoQcSources([])
+    setSelectedArklinePoQcSourceId('')
+    setArklinePoQcSourceLoading(false)
     setSelectedArklineReworkSourceId('')
   }
 
@@ -2503,16 +2657,30 @@ export default function QcReceivingPage() {
     setShowArklineProductOptions(false)
     setSelectedArklinePoId('')
     setSelectedArklinePoItemKey('')
+    setArklinePoQcReceivedItemIds([])
+    setArklinePoQcReceivedItemsLoading(false)
+    setArklinePoQcSources([])
+    setSelectedArklinePoQcSourceId('')
     setSelectedMaterialPoId('')
     setSelectedMaterialPoItemId('')
   }
 
   function handleArklineQcTargetChange(nextTarget) {
+    if (nextTarget === 'material' && arklinePlannerMode !== 'po') {
+      handleArklinePlannerModeChange('po')
+      setArklineQcTarget('material')
+      return
+    }
     setArklineQcTarget(nextTarget)
     setSelectedMaterialPoId('')
     setSelectedMaterialPoItemId('')
     setSelectedArklinePoId('')
     setSelectedArklinePoItemKey('')
+    setArklinePoQcReceivedItemIds([])
+    setArklinePoQcReceivedItemsLoading(false)
+    setArklinePoQcSources([])
+    setSelectedArklinePoQcSourceId('')
+    setArklinePoQcSourceLoading(false)
     setModelRows([])
     setError('')
     setSuccess('')
@@ -2611,6 +2779,8 @@ export default function QcReceivingPage() {
     setShowArklineProductOptions(false)
     setSelectedArklinePoId('')
     setSelectedArklinePoItemKey('')
+    setArklinePoQcReceivedItemIds([])
+    setArklinePoQcReceivedItemsLoading(false)
     setError('')
     setSuccess('')
 
@@ -2645,29 +2815,90 @@ export default function QcReceivingPage() {
     setModelRows(buildArklineProductRows(baseRows, hydratedPlanRows))
   }
 
-  function handleArklinePoChange(poId) {
+  async function handleArklinePoChange(poId) {
     setSelectedArklinePoId(poId)
     setSelectedArklinePoItemKey('')
+    setArklinePoQcReceivedItemIds([])
+    setArklinePoQcSources([])
+    setSelectedArklinePoQcSourceId('')
+    setArklinePoQcSourceLoading(false)
     setSelectedArklineReworkSourceId('')
     setModelRows([])
     setError('')
     setSuccess('')
+    const shouldRequireReceipt = qcMode === 'arkline' && arklinePlannerMode === 'po' && arklineQcTarget === 'garment'
+    if (!poId || !shouldRequireReceipt) {
+      setArklinePoQcReceivedItemsLoading(false)
+      return
+    }
+
+    setArklinePoQcReceivedItemsLoading(true)
+    const { data, error: receivedItemsError } = await supabase.rpc('arkline_po_qc_received_items', {
+      p_po_id: poId,
+    })
+    setArklinePoQcReceivedItemsLoading(false)
+    if (receivedItemsError) {
+      setError(receivedItemsError.message)
+      return
+    }
+    setArklinePoQcReceivedItemIds((data || []).map((item) => String(item.arkline_po_item_id || '')).filter(Boolean))
   }
 
-  function handleArklinePoItemChange(itemKey) {
+  async function handleArklinePoItemChange(itemKey) {
     setSelectedArklinePoItemKey(itemKey)
+    setArklinePoQcSources([])
+    setSelectedArklinePoQcSourceId('')
     setSelectedArklineReworkSourceId('')
     setError('')
     setSuccess('')
 
     const item = arklinePoItemOptions.find((entry) => entry.key === itemKey)
     if (!item) {
+      setArklinePoQcSourceLoading(false)
       setModelRows([])
       return
     }
 
     if (qcMode === 're_qc') {
       setModelRows([])
+      return
+    }
+
+    if (qcMode === 'arkline' && arklinePlannerMode === 'po' && arklineQcTarget === 'garment') {
+      setModelRows([])
+      setArklinePoQcSourceLoading(true)
+      const { data, error: sourceError } = await supabase.rpc('arkline_po_qc_sources', {
+        p_arkline_po_item_id: item.id,
+      })
+      setArklinePoQcSourceLoading(false)
+      if (sourceError) {
+        setError(sourceError.message)
+        return
+      }
+      setArklinePoQcSources(data || [])
+      const legacyPlanRows = arklineQcItems.filter(
+        (planItem) =>
+          String(planItem.po_id || '').trim().toUpperCase() === String(selectedArklinePo?.id || '').trim().toUpperCase() &&
+          String(planItem.arkline_po_item_id || '').trim() === String(item.id) &&
+          String(planItem.qc_type || 'INITIAL').toUpperCase() === 'INITIAL' &&
+          !planItem.source_type &&
+          !planItem.source_receipt_group_id
+      )
+      const legacyBaseRows = [{
+        id: `arkline-po-legacy-${item.id}`,
+        source_id: item.id,
+        model_id: '',
+        model_name: item.model_name,
+        model_color: item.model_color || `PO ${item.po_label}`,
+        qty_in: Number(item.qty_in || 0),
+        qty_qc: String(item.qty_in || 0),
+        photo_url: item.photo_url || '',
+        allocations: [],
+      }]
+      setModelRows(buildModelRowsFromPersisted(
+        legacyBaseRows,
+        hydrateArklinePlanRows(legacyPlanRows, item.model_color || `PO ${item.po_label}`)
+      ))
       return
     }
 
@@ -2695,6 +2926,51 @@ export default function QcReceivingPage() {
     ]
 
     setModelRows(buildModelRowsFromPersisted(baseRows, hydratedPlanRows))
+  }
+
+  function handleArklinePoQcSourceChange(sourceKey) {
+    setSelectedArklinePoQcSourceId(sourceKey)
+    setError('')
+    setSuccess('')
+    if (!sourceKey || !selectedArklinePoItem) {
+      setModelRows([])
+      return
+    }
+    const source = arklinePoQcSources.find((item) => item.source_key === sourceKey)
+    if (!source) {
+      setModelRows([])
+      return
+    }
+    const matchingPlanRows = arklineQcItems.filter((task) =>
+      String(task.arkline_po_item_id || '') === String(selectedArklinePoItem.id || '') &&
+      String(task.qc_type || 'INITIAL').toUpperCase() === 'INITIAL' &&
+      task.source_type === source.source_type &&
+      String(task.source_size || '').trim().toUpperCase() === String(source.size || '').trim().toUpperCase() &&
+      (source.source_type === 'PO_RECEIPT_QUEUE'
+        ? String(task.source_receipt_group_id || '') === String(source.receipt_group_id || '')
+        : String(task.source_rack_location_id || '') === String(source.rack_location_id || ''))
+    )
+    const sourceLabel = source.source_label || `Size ${source.size}`
+    const savedAllocatedQty = matchingPlanRows.reduce((sum, task) => sum + Number(task.allocated_qty || 0), 0)
+    const sourceCapacity = Number(source.qty || 0) + savedAllocatedQty
+    const baseRows = [{
+      id: `arkline-po-source-${sourceKey}`,
+      source_id: selectedArklinePoItem.id,
+      source_type: source.source_type,
+      source_receipt_group_id: source.receipt_group_id || null,
+      source_rack_location_id: source.rack_location_id || null,
+      source_size: source.size,
+      model_name: selectedArklinePoItem.model_name,
+      model_color: sourceLabel,
+      qty_in: sourceCapacity,
+      qty_qc: String(sourceCapacity),
+      photo_url: selectedArklinePoItem.photo_url || '',
+      allocations: [],
+    }]
+    setModelRows(buildModelRowsFromPersisted(
+      baseRows,
+      hydrateArklinePlanRows(matchingPlanRows, sourceLabel)
+    ))
   }
 
   function handleArklineQcSourceChange(sourceId) {
@@ -3196,6 +3472,11 @@ export default function QcReceivingPage() {
     setShowArklineProductOptions(false)
     setSelectedArklinePoId('')
     setSelectedArklinePoItemKey('')
+    setArklinePoQcReceivedItemIds([])
+    setArklinePoQcReceivedItemsLoading(false)
+    setArklinePoQcSources([])
+    setSelectedArklinePoQcSourceId('')
+    setArklinePoQcSourceLoading(false)
     setSelectedArklineReworkSourceId('')
     setModelRows([])
   }
@@ -3331,6 +3612,11 @@ export default function QcReceivingPage() {
         setError('Choose a Re-QC returned-goods source first.')
         return
       }
+      if (qcMode === 'arkline' && arklinePlannerMode === 'po' && arklineQcTarget === 'garment' &&
+        selectedArklinePoItem && !selectedArklinePoQcSource) {
+        setError('Choose a received PO receipt or PO-linked pallet source before allocating QC.')
+        return
+      }
 
       const invalidRow = modelRows.find((row) => {
         const rowQcIn = Number(row.qty_qc || 0)
@@ -3463,7 +3749,14 @@ export default function QcReceivingPage() {
             model_name: row.model_name.trim(),
             photo_url: row.photo_url || null,
             locked_qty: lockedQty,
-            source_receipt_group_id: selectedArklineReworkSource?.id || null,
+            source_type: selectedArklineReworkSource
+              ? null
+              : selectedArklinePoQcSource?.source_type || null,
+            source_receipt_group_id: selectedArklineReworkSource?.id || selectedArklinePoQcSource?.receipt_group_id || null,
+            source_size: selectedArklineReworkSource ? null : selectedArklinePoQcSource?.size || null,
+            source_rack_location_id: selectedArklineReworkSource
+              ? null
+              : selectedArklinePoQcSource?.rack_location_id || null,
             source_return_batch_id: selectedArklineReworkSource?.returnBatchId || null,
             qc_round_number: Number(selectedArklineReworkSource?.roundNumber || 1),
             qc_type: selectedArklineReworkSource ? 'RE_QC' : 'INITIAL',
@@ -3495,6 +3788,12 @@ export default function QcReceivingPage() {
         setSaving(false)
         return
       }
+
+      updatesForPersistedRows.sort((left, right) => {
+        const leftOldQty = Number(currentPlanRows.find((task) => task.id === left.id)?.allocated_qty || 0)
+        const rightOldQty = Number(currentPlanRows.find((task) => task.id === right.id)?.allocated_qty || 0)
+        return (left.allocated_qty - leftOldQty) - (right.allocated_qty - rightOldQty)
+      })
 
       for (const updateRow of updatesForPersistedRows) {
         const { error: updateError } = await supabase
@@ -3571,7 +3870,12 @@ export default function QcReceivingPage() {
               String(item.arkline_po_item_id || '').trim() === String(selectedArklinePoItem.id) &&
               (selectedArklineReworkSource
                 ? String(item.source_receipt_group_id || '') === selectedArklineReworkSource.id
-                : !item.source_receipt_group_id && String(item.qc_type || 'INITIAL').toUpperCase() !== 'RE_QC')
+                : selectedArklinePoQcSource
+                  ? item.source_type === selectedArklinePoQcSource.source_type &&
+                    String(item.source_receipt_group_id || '') === String(selectedArklinePoQcSource.receipt_group_id || '') &&
+                    String(item.source_size || '').trim().toUpperCase() === String(selectedArklinePoQcSource.size || '').trim().toUpperCase() &&
+                    String(item.source_rack_location_id || '') === String(selectedArklinePoQcSource.rack_location_id || '')
+                  : !item.source_type && !item.source_receipt_group_id && String(item.qc_type || 'INITIAL').toUpperCase() !== 'RE_QC')
           ),
           selectedArklinePoItem.model_color || `PO ${selectedArklinePoItem.po_label}`
         )
@@ -3839,7 +4143,7 @@ export default function QcReceivingPage() {
       <div style={styles.wrapper}>
         <div style={shellCardStyle}>
           <h2 style={styles.sectionTitle}>QC Receiving & Allocation</h2>
-          <ReceivingModePicker qcMode={qcMode} reQcSource={reQcSource} isMobileLayout={isMobileLayout} onModeChange={handleQcModeChange} onReQcSourceChange={setReQcSource} />
+          <ReceivingModePicker qcMode={qcMode} reQcSource={reQcSource} arklinePlannerMode={arklinePlannerMode} isMobileLayout={isMobileLayout} onModeChange={handleQcModeChange} onReQcSourceChange={setReQcSource} onArklinePlannerModeChange={handleArklinePlannerModeChange} />
           <RegularReQcWorkflow view="queue" source={reQcSource} />
         </div>
       </div>
@@ -3851,7 +4155,7 @@ export default function QcReceivingPage() {
       <div style={shellCardStyle}>
         <h2 style={styles.sectionTitle}>QC Receiving & Allocation</h2>
 
-        <ReceivingModePicker qcMode={qcMode} reQcSource={reQcSource} isMobileLayout={isMobileLayout} onModeChange={handleQcModeChange} onReQcSourceChange={setReQcSource} />
+        <ReceivingModePicker qcMode={qcMode} reQcSource={reQcSource} arklinePlannerMode={arklinePlannerMode} isMobileLayout={isMobileLayout} onModeChange={handleQcModeChange} onReQcSourceChange={setReQcSource} onArklinePlannerModeChange={handleArklinePlannerModeChange} />
 
         {qcMode === 'arkline' || qcMode === 're_qc' ? (
           <>
@@ -3892,33 +4196,6 @@ export default function QcReceivingPage() {
               <>
                 <div style={styles.field}>
                   <label style={styles.label}>QC Mode</label>
-                </div>
-                <div style={{ ...styles.modeRow, width: isMobileLayout ? '100%' : 'auto' }}>
-                  <button
-                    type="button"
-                    onClick={() => handleArklinePlannerModeChange('product')}
-                    style={{
-                      ...styles.modeButton,
-                      ...(arklinePlannerMode === 'product' ? styles.modeButtonActive : {}),
-                      ...(isMobileLayout ? { flex: 1 } : {}),
-                    }}
-                  >
-                    QC Product Based
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleArklinePlannerModeChange('po')}
-                    style={{
-                      ...styles.modeButton,
-                      ...(arklinePlannerMode === 'po' ? styles.modeButtonActive : {}),
-                      ...(isMobileLayout ? { flex: 1 } : {}),
-                    }}
-                  >
-                    QC PO Based
-                  </button>
-                </div>
-                {arklinePlannerMode === 'po' ? (
                   <div style={{ ...styles.modeRow, width: isMobileLayout ? '100%' : 'auto' }}>
                     {[
                       ['garment', 'Garment'],
@@ -3934,7 +4211,7 @@ export default function QcReceivingPage() {
                       </button>
                     ))}
                   </div>
-                ) : null}
+                </div>
               </>
             ) : (
               <p style={styles.infoText}>Allocate only returned repair goods that are ready for another QC round.</p>
@@ -4056,9 +4333,17 @@ export default function QcReceivingPage() {
                     value={selectedArklinePoItemKey}
                     onChange={(event) => handleArklinePoItemChange(event.target.value)}
                     style={{ ...styles.select, ...(!selectedArklinePoId ? styles.selectDisabled : {}) }}
-                    disabled={!selectedArklinePoId}
+                    disabled={!selectedArklinePoId || arklinePoQcReceivedItemsLoading}
                   >
-                    <option value="">{selectedArklinePoId ? 'Choose product in PO' : 'Choose PO first'}</option>
+                    <option value="">
+                      {!selectedArklinePoId
+                        ? 'Choose PO first'
+                        : arklinePoQcReceivedItemsLoading
+                          ? 'Checking received products...'
+                          : arklinePoItemOptions.length
+                            ? 'Choose received product in PO'
+                            : 'No products received for this PO'}
+                    </option>
                     {arklinePoItemOptions.map((item) => (
                       <option key={item.key} value={item.key}>
                         {item.model_color ? `${item.model_name} / ${item.model_color}` : item.model_name}
@@ -4087,8 +4372,51 @@ export default function QcReceivingPage() {
                     </span>
                   </div>
                 ) : null}
+
+                {qcMode === 'arkline' && arklinePlannerMode === 'po' && arklineQcTarget === 'garment' && selectedArklinePoItem ? (
+                  <div style={styles.field}>
+                    <label style={styles.label}>QC Source</label>
+                    <select
+                      value={selectedArklinePoQcSourceId}
+                      onChange={(event) => handleArklinePoQcSourceChange(event.target.value)}
+                      style={styles.select}
+                      disabled={arklinePoQcSourceLoading}
+                    >
+                      <option value="">
+                        {arklinePoQcSourceLoading
+                          ? 'Loading available sources...'
+                          : arklinePoQcSources.length
+                            ? 'Choose PO receipt queue or pallet'
+                            : 'No unallocated receipt or pallet stock'}
+                      </option>
+                      {arklinePoQcSources.map((source) => (
+                        <option key={source.source_key} value={source.source_key}>
+                          {source.source_label} · {Number(source.qty || 0).toLocaleString()} pcs available
+                        </option>
+                      ))}
+                    </select>
+                    <span style={styles.helperText}>
+                      QC allocation reserves this size from the selected receipt or deducts it from the selected pallet.
+                    </span>
+                  </div>
+                ) : null}
               </div>
             )}
+
+            {selectedArklinePoQcSource ? (
+              <div style={arklineSummaryGridStyle}>
+                <div style={styles.summaryCard}>
+                  <span style={styles.summaryLabel}>Source Available</span>
+                  <strong style={styles.summaryValue}>{Number(selectedArklinePoQcSource.qty || 0).toLocaleString()}</strong>
+                </div>
+                <div style={styles.summaryCard}>
+                  <span style={styles.summaryLabel}>Source Type</span>
+                  <strong style={{ ...styles.summaryValue, fontSize: '14px' }}>
+                    {selectedArklinePoQcSource.source_type === 'PO_RECEIPT_QUEUE' ? 'PO Receipt Queue' : 'Pallet'}
+                  </strong>
+                </div>
+              </div>
+            ) : null}
 
             {qcMode === 're_qc' && selectedArklineReworkSource ? (
               <div style={arklineSummaryGridStyle}>
@@ -4351,6 +4679,21 @@ export default function QcReceivingPage() {
           </div>
 
         </div>
+
+        {regularGrnUnallocatedSummary ? (
+          <div style={styles.sourceVarianceBanner}>
+            <div style={styles.sourceVarianceStats}>
+              <div style={styles.sourceMetric}>
+                <span style={styles.sourceMetricLabel}>Koli / Sample Left</span>
+                <strong style={styles.sourceMetricValue}>{formatQty(regularGrnUnallocatedSummary.sourceCount)}</strong>
+              </div>
+              <div style={styles.sourceMetric}>
+                <span style={styles.sourceMetricLabel}>Qty Not Allocated</span>
+                <strong style={styles.sourceMetricValue}>{formatQty(regularGrnUnallocatedSummary.qty)}</strong>
+              </div>
+            </div>
+          </div>
+        ) : null}
 
         {selectedInboundId && sourceLoading ? (
           <p style={styles.helperText}>Loading Koli / Sample...</p>

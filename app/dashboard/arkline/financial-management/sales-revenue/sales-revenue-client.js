@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { dateChunks, dateRangeDays, updateStartDate } from '@/lib/shopee/order-cache-utils.mjs'
+import { dateChunks, dateRangeDays } from '@/lib/shopee/order-cache-utils.mjs'
 import { financeTrend } from '@/lib/shopee/finance-utils.mjs'
 import styles from './sales-revenue.module.css'
 
@@ -13,8 +13,11 @@ const messages = {
   shop_unavailable: 'No Shopee shop is connected.',
   cache_unavailable: 'Financial data cache is unavailable.',
   reauthorize: 'Reconnect the Shopee shop to continue.',
+  token_unavailable: 'Shopee session refresh is unavailable. Try again or reconnect the shop.',
   read_failed: 'Unable to load Shopee financial data.',
-  invalid_response: 'Shopee returned incomplete financial data.'
+  invalid_response: 'Shopee returned incomplete financial data.',
+  invalid_income_response: 'Shopee returned an unexpected released-income response. Sync is paused.',
+  invalid_detail_response: 'Shopee returned an unexpected order-finance response. Sync is paused.'
 }
 
 const money = value => new Intl.NumberFormat('en-US', {
@@ -74,7 +77,9 @@ export default function SalesRevenueClient({ today }) {
   const [hover, setHover] = useState(null)
   const [width, setWidth] = useState(900)
   const chartRef = useRef(null)
-  const refreshOnOpen = useRef(true)
+  const syncJob = useRef(null)
+  const syncController = useRef(null)
+  const [syncPending, setSyncPending] = useState(false)
 
   useEffect(() => {
     const element = chartRef.current
@@ -86,6 +91,9 @@ export default function SalesRevenueClient({ today }) {
     return () => observer.disconnect()
   }, [])
 
+  const getSnapshot = useCallback((range, signal) =>
+    requestData(`/api/shopee/finance?${new URLSearchParams(range)}`, null, signal), [])
+
   const load = useCallback(async (range, signal) => {
     setBusy(true)
     setError('')
@@ -95,112 +103,95 @@ export default function SalesRevenueClient({ today }) {
       if (!range.from || !range.to || range.from > range.to || range.to > today) {
         throw new Error(messages.invalid_period)
       }
-      const query = new URLSearchParams(range)
-      const getSnapshot = () => requestData(`/api/shopee/finance?${query}`, null, signal)
-      const getOrders = shopId => requestData(`/api/shopee/order-cache?${new URLSearchParams({
-        shopId, ...range
-      })}`, null, signal)
-      let snapshot = await getSnapshot()
-      if (signal.aborted) return
-      setResult(snapshot)
-      const shopId = snapshot.shopId
-      const opening = refreshOnOpen.current
-      const asOf = Math.floor(Date.now() / 1000)
-      const missing = dateChunks(snapshot.orders.days, day => !day.covered)
-      const updateFrom = opening && snapshot.orders.lastSyncedAt
-        ? updateStartDate(snapshot.orders.lastSyncedAt) : null
-      const updates = updateFrom && updateFrom <= today
-        ? dateChunks(dateRangeDays(updateFrom, today), () => true) : []
-
-      async function syncOrders(chunks, timeRangeField) {
-        for (const chunk of chunks) {
-          if (signal.aborted) return
-          let page = { window: 0, cursor: '', asOf }
-          let count = 0
-          do {
-            const response = await requestData('/api/shopee/order-cache', {
-              action: 'page', shopId, ...chunk, timeRangeField, page
-            }, signal)
-            page = response.next
-            if (page && page.window !== 0) throw new Error('Invalid Shopee pagination.')
-            if (++count > 1000) throw new Error('Too many orders to sync.')
-          } while (page && !signal.aborted)
-        }
-      }
-
-      if (missing.length || updates.length) setPhase('Updating orders')
-      await syncOrders(missing, 'create_time')
-      await syncOrders(updates, 'update_time')
-      if (signal.aborted) return
-      if (opening) {
-        await requestData('/api/shopee/order-cache', {
-          action: 'finish-update', shopId, asOf
-        }, signal)
-        refreshOnOpen.current = false
-      }
-      snapshot = await getSnapshot()
-      if (signal.aborted) return
-      setResult(snapshot)
-
-      const covered = new Map(snapshot.releaseCoverage.map(row => [row.day, row.completed_at]))
-      const recent = new Date(Date.parse(`${today}T00:00:00Z`) - 13 * 86400000)
-        .toISOString().slice(0, 10)
-      const releaseChunks = dateChunks(dateRangeDays(range.from, today), day =>
-        !covered.has(day.date) || opening && day.date >= recent, 14)
-      for (let index = 0; index < releaseChunks.length && !signal.aborted; index++) {
-        const chunk = releaseChunks[index]
-        setPhase(`Checking released income · ${index + 1}/${releaseChunks.length}`)
-        let cursor = ''
-        let pages = 0
-        do {
-          const response = await requestData('/api/shopee/finance', {
-            action: 'release-page', shopId, ...chunk, cursor
-          }, signal)
-          if (response.next === cursor) throw new Error('Invalid Shopee pagination.')
-          cursor = response.next || ''
-          if (++pages > 1000) throw new Error('Too many released income pages.')
-        } while (cursor && !signal.aborted)
-        if (index % 3 === 2 || index === releaseChunks.length - 1) {
-          snapshot = await getSnapshot()
-          if (!signal.aborted) setResult(snapshot)
-        }
-      }
-      if (signal.aborted) return
-
-      let awaiting = Number(snapshot.finance.awaitingDetails) || 0
-      let processed = 0
-      while (awaiting > 0 && !signal.aborted) {
-        setPhase(`Loading order finance · ${processed}/${processed + awaiting}`)
-        const response = await requestData('/api/shopee/finance', {
-          action: 'detail-batch', shopId, ...range
-        }, signal)
-        if (!response.processed) break
-        processed += response.processed
-        awaiting = Math.max(0, awaiting - response.processed)
-        if (processed % 100 === 0 || !response.hasMore || awaiting === 0) {
-          snapshot = await getSnapshot()
-          awaiting = Number(snapshot.finance.awaitingDetails) || 0
-          if (!signal.aborted) setResult(snapshot)
-        }
-      }
-      snapshot = await getSnapshot()
+      const snapshot = await getSnapshot(range, signal)
       if (!signal.aborted) setResult(snapshot)
     } catch (issue) {
       if (!signal.aborted) setError(issue.message)
     } finally {
       if (!signal.aborted) { setBusy(false); setPhase('') }
     }
-  }, [today])
+  }, [today, getSnapshot])
 
   useEffect(() => {
     const controller = new AbortController()
+    syncJob.current = null
+    syncController.current = null
+    setSyncPending(false)
+    setPhase('')
     void load({ from, to }, controller.signal)
-    return () => controller.abort()
+    return () => { controller.abort(); syncController.current?.abort() }
   }, [load, from, to])
+
+  async function syncSelected() {
+    if (!result || busy || syncController.current) return
+    const controller = new AbortController()
+    syncController.current = controller
+    const range = { from, to }
+    const { signal } = controller
+    setBusy(true)
+    setError('')
+    try {
+      if (!syncJob.current) {
+        const covered = new Set(result.releaseCoverage.map(row => row.day))
+        const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86400000).toISOString().slice(0, 10)
+        const recentRelease = new Date(Date.parse(`${today}T00:00:00Z`) - 13 * 86400000).toISOString().slice(0, 10)
+        const orders = dateChunks(result.orders.days, day => !day.covered || day.date >= yesterday)
+          .map(chunk => ({ type: 'orders', chunk, page: null }))
+        // A payout may occur after the selected order date range.
+        const releases = dateChunks(dateRangeDays(from, today), day => !covered.has(day.date) || day.date >= recentRelease, 14)
+          .map(chunk => ({ type: 'releases', chunk, cursor: '' }))
+        syncJob.current = { tasks: [...orders, ...releases], index: 0, asOf: Math.floor(Date.now() / 1000) }
+      }
+      const job = syncJob.current
+      const shopId = result.shopId
+      // Bound each click to five upstream requests, retaining the cursor for Continue.
+      for (let requests = 0; requests < 5 && !signal.aborted; requests++) {
+        const task = job.tasks[job.index]
+        if (!task) {
+          setPhase('Loading order finance')
+          const response = await requestData('/api/shopee/finance', {
+            action: 'detail-batch', shopId, ...range
+          }, signal)
+          if (!response.hasMore || !response.processed) {
+            syncJob.current = null
+            break
+          }
+        } else if (task.type === 'orders') {
+          setPhase(`Updating orders · ${task.chunk.from}`)
+          const response = await requestData('/api/shopee/order-cache', {
+            action: 'page', shopId, ...task.chunk, timeRangeField: 'create_time',
+            page: { ...(task.page || { window: 0, cursor: '' }), asOf: job.asOf }
+          }, signal)
+          if (response.next && response.next.window !== 0) throw new Error('Invalid Shopee pagination.')
+          if (task.page && response.next?.cursor === task.page.cursor) throw new Error('Invalid Shopee pagination.')
+          task.page = response.next
+          if (!task.page) job.index++
+        } else {
+          setPhase(`Checking released income · ${task.chunk.from}`)
+          const response = await requestData('/api/shopee/finance', {
+            action: 'release-page', shopId, ...task.chunk, cursor: task.cursor
+          }, signal)
+          if (response.next && response.next === task.cursor) throw new Error('Invalid Shopee pagination.')
+          task.cursor = response.next || ''
+          if (!task.cursor) job.index++
+        }
+      }
+      if (!signal.aborted) {
+        const snapshot = await getSnapshot(range, signal)
+        if (!signal.aborted) { setResult(snapshot); setSyncPending(Boolean(syncJob.current)) }
+      }
+    } catch (issue) {
+      if (!signal.aborted) { setError(issue.message); setSyncPending(Boolean(syncJob.current)) }
+    } finally {
+      if (syncController.current === controller) syncController.current = null
+      if (!signal.aborted) { setBusy(false); setPhase('') }
+    }
+  }
 
   const finance = result?.finance
   const totals = finance?.totals || {}
   const orderCount = result?.orders?.days.reduce((sum, day) => sum + day.orders, 0) || 0
+  const uncoveredOrderDays = result?.orders?.days.filter(day => !day.covered).length || 0
   const incomplete = Number(finance?.awaitingDetails || 0) + Number(finance?.unavailableDetails || 0)
   const coveredReleaseDays = new Set(result?.releaseCoverage.map(row => row.day) || [])
   const unreconciledDays = result ? dateRangeDays(from, today)
@@ -258,17 +249,23 @@ export default function SalesRevenueClient({ today }) {
           <label>From<input type="date" value={from} max={to} onChange={event => setFrom(event.target.value)} /></label>
           <label>To<input type="date" value={to} min={from} max={today} onChange={event => setTo(event.target.value)} /></label>
         </div>
+        <button type="button" className={styles.syncButton} disabled={busy || !result}
+          onClick={syncSelected}>{syncPending ? 'Continue sync' : 'Sync selected period'}</button>
       </div>
       <div className={styles.chartTitle}><div><h2>{metricLabel} Trend</h2>
         <p>Order date · WIB · Excludes cancelled and unpaid orders</p></div>
         {busy && <span role="status">{phase || 'Loading Shopee data…'}</span>}</div>
       {error && <p className={styles.error} role="alert">{error}</p>}
+      {!!uncoveredOrderDays && <p className={styles.notice} role="status">
+        Order cache is incomplete for {uncoveredOrderDays.toLocaleString('en-US')} days. Sync to update the chart.
+      </p>}
       {!!incomplete && <p className={styles.notice} role="status">
         {incomplete.toLocaleString('en-US')} orders still need financial details. Totals are partial.
       </p>}
       {!!unreconciledDays && <p className={styles.notice} role="status">
-        Checking released income for {unreconciledDays.toLocaleString('en-US')} days. Released and Potential totals are partial.
+        Released income is not yet checked for {unreconciledDays.toLocaleString('en-US')} days. Sync to update partial totals.
       </p>}
+      {syncPending && <p className={styles.notice} role="status">Sync paused. Continue to process the next batch.</p>}
       <div ref={chartRef} className={styles.viewport} aria-busy={busy}>
         {result ? <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height}
           role="img" aria-label={`${metricLabel} trend by ${interval} order date`}

@@ -102,6 +102,14 @@ test('order cache splits only missing days into bounded sync ranges', () => {
   assert.equal(updateStartDate('2026-12-18T07:00:00Z'), '2026-12-17')
 })
 
+test('order cache splits the full Shopee history into small sync windows', () => {
+  const chunks = dateChunks(dateRangeDays('2015-01-01', '2026-12-23'), () => true)
+  assert.equal(chunks[0].from, '2015-01-01')
+  assert.equal(chunks.at(-1).to, '2026-12-23')
+  assert.ok(chunks.length > 200)
+  assert.ok(chunks.every(chunk => dateRangeDays(chunk.from, chunk.to).length <= 15))
+})
+
 test('orders use only signed GETs, fetch details, and return the next cursor', async t => {
   const calls = []
   t.mock.method(globalThis, 'fetch', async (url, options) => {

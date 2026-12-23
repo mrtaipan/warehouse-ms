@@ -8,6 +8,7 @@ import { aggregateOrderTrend, stockMatrix } from '../../../../lib/shopee/read-ut
 import { dateChunks, dateRangeDays, updateStartDate } from '../../../../lib/shopee/order-cache-utils.mjs'
 import { buildTopProductSeries } from '../../../../lib/shopee/product-trend-utils.mjs'
 import { groupSalesProducts } from '../../../../lib/shopee/sales-category-utils.mjs'
+import { buildProductPareto } from '../../../../lib/shopee/pareto-utils.mjs'
 
 const messages = {
   unauthorized: 'Access denied. Check your session.',
@@ -15,13 +16,14 @@ const messages = {
   invalid_period: 'Check the start and end dates.',
   invalid_request: 'Invalid request.',
   reauthorize: 'Reconnect the Shopee shop to continue.',
+  cache_timeout: 'Shopee sales query timed out. Choose a shorter date range.',
   cache_unavailable: 'Order cache is unavailable. Try again.',
   shop_unavailable: 'The Shopee shop is no longer connected.',
   incomplete_orders: 'Shopee returned incomplete order details. Try again.',
   read_failed: 'Unable to load Shopee data. Try again.'
 }
 
-async function readData(body, signal) {
+export async function readData(body, signal) {
   let response, data
   try {
     response = await fetch('/api/shopee/read', {
@@ -189,10 +191,13 @@ function ProductRanking({ products = [], categories = [], totalProducts = 0, tot
 
   function groupRow(group, key, level) {
     return <tr key={key} className={level === 0 ? styles.rankingCategory : styles.rankingProcurement}>
-      <td className={styles.rankingIndex}><button type="button" className={styles.rankingExpand} aria-expanded={expanded(key)}
-        aria-label={`${expanded(key) ? 'Collapse' : 'Expand'} ${level === 0 ? 'category' : 'procurement category'} ${group.name}`}
-        onClick={() => toggleGroup(key)}>{expanded(key) ? '-' : '+'}</button></td>
-      <td><strong className={styles.rankingGroupName}>{group.name}</strong></td>
+      <td className={styles.rankingIndex} />
+      <td><div className={styles.rankingGroupContent}>
+        <button type="button" className={styles.rankingExpand} aria-expanded={expanded(key)}
+          aria-label={`${expanded(key) ? 'Collapse' : 'Expand'} ${level === 0 ? 'category' : 'procurement category'} ${group.name}`}
+          onClick={() => toggleGroup(key)}>{expanded(key) ? '-' : '+'}</button>
+        <strong className={styles.rankingGroupName}>{group.name}</strong>
+      </div></td>
       <td className={styles.rankingNumber}>{format(group.quantity)}</td>
       <td className={styles.rankingNumberMuted}>{percent(group.quantity)}</td>
       <td className={styles.rankingNumber}>{group.gmv == null ? '—' : money(group.gmv)}</td>
@@ -252,6 +257,111 @@ function ProductRanking({ products = [], categories = [], totalProducts = 0, tot
 
 const productLineColors = ['#0f766e', '#c56a28', '#4f67b7', '#9c4d74', '#788b35', '#b95f5f', '#5e72a8', '#9b7d33']
 
+function ProductPareto({ result, busy, search }) {
+  const viewportRef = useRef(null)
+  const [viewportWidth, setViewportWidth] = useState(800)
+  const [hovered, setHovered] = useState(null)
+  const products = result?.allProducts || result?.products || []
+  const pareto = useMemo(() => {
+    if (!result || busy || !result.complete) return null
+    const ranked = result.allProducts || result.products || []
+    if (ranked.length !== Number(result.totalProducts) ||
+      Number(result.missingItemOrders || 0) > 0 || Number(result.missingPriceOrders || 0) > 0) return null
+    return buildProductPareto(ranked, result.totalGmv)
+  }, [result, busy])
+  const query = search.trim().toUpperCase()
+  const matches = pareto?.points.map(point => !query || `${point.sku} ${point.name}`.toUpperCase().includes(query)) || []
+
+  useEffect(() => {
+    const element = viewportRef.current
+    if (!element) return
+    const measure = () => setViewportWidth(element.clientWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    if (!query || !pareto || !viewportRef.current) return
+    const first = pareto.points.findIndex(point => `${point.sku} ${point.name}`.toUpperCase().includes(query))
+    const width = Math.max(viewportWidth, 96 + pareto.points.length * 56 + 40)
+    const step = (width - 76 - 42) / pareto.points.length
+    if (first >= 0) viewportRef.current.scrollLeft = Math.max(0, first * step - 120)
+  }, [query, pareto, viewportWidth])
+
+  if (!result || busy || !result.complete) return <div className={styles.chartPlaceholder}>
+    {busy ? 'Finishing order sync for Pareto analysis…' : 'Pareto analysis is unavailable until the order snapshot is complete.'}
+  </div>
+  if (!products.length) return <div className={styles.chartPlaceholder}>No products sold in this period.</div>
+  if (!pareto) return <div className={styles.chartPlaceholder}>
+    Complete product prices are required for Pareto analysis.
+  </div>
+
+  const { points, total, thresholdCount } = pareto
+  const width = Math.max(viewportWidth, 96 + points.length * 56 + 40)
+  const height = 336
+  const plot = { left: 76, right: 42, top: 20, bottom: 46 }
+  const plotHeight = height - plot.top - plot.bottom
+  const step = (width - plot.left - plot.right) / points.length
+  const x = index => plot.left + step * (index + .5)
+  const yPercent = value => plot.top + plotHeight * (1 - value / 100)
+  const maxGmv = Math.max(...points.map(point => Number(point.gmv)))
+  const yGmv = value => plot.top + plotHeight * (1 - Number(value) / maxGmv)
+  const line = points.map((point, index) => `${index ? 'L' : 'M'} ${x(index)} ${yPercent(point.cumulativePercent)}`).join(' ')
+  const firstMatch = matches.findIndex(Boolean)
+  const current = hovered != null && points[hovered] ? points[hovered] : points[Math.max(0, firstMatch)]
+  const money = value => `Rp\u00a0${new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(value)}`
+  const compactMoney = value => `Rp ${new Intl.NumberFormat('id-ID', { notation: 'compact', maximumFractionDigits: 1 }).format(value)}`
+  const percent = value => `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(value)}%`
+  const matchCount = matches.filter(Boolean).length
+
+  return <div className={styles.pareto}>
+    <div className={styles.paretoSummary}>
+      <strong>{thresholdCount} <span>of {points.length} products</span></strong>
+      <span>contribute at least 80% of GMV</span>
+    </div>
+    {query && <p className={styles.paretoSearch}>{matchCount ? `${matchCount} matching products highlighted.` : 'No products match your search.'} Percentages still include all products.</p>}
+    <div ref={viewportRef} className={styles.paretoViewport}>
+      <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img"
+        aria-label={`Pareto chart of ${points.length} products by GMV. The first ${thresholdCount} products contribute at least 80 percent of GMV.`}
+        onPointerMove={event => {
+          const rect = event.currentTarget.getBoundingClientRect()
+          const index = Math.floor((event.clientX - rect.left - plot.left) / step)
+          setHovered(index >= 0 && index < points.length ? index : null)
+        }} onPointerLeave={() => setHovered(null)}>
+        {[0, 25, 50, 75, 100].map(tick => <g key={tick}>
+          <line x1={plot.left} x2={width - plot.right} y1={yPercent(tick)} y2={yPercent(tick)} className={styles.chartGrid} />
+          <text x={plot.left - 8} y={yPercent(tick) + 4} textAnchor="end" className={styles.chartAxis}>{compactMoney(maxGmv * tick / 100)}</text>
+          <text x={width - plot.right + 8} y={yPercent(tick) + 4} className={styles.chartAxis}>{tick}%</text>
+        </g>)}
+        <line x1={plot.left} x2={width - plot.right} y1={yPercent(80)} y2={yPercent(80)} className={styles.paretoThreshold} />
+        <line x1={x(thresholdCount - 1)} x2={x(thresholdCount - 1)} y1={plot.top} y2={yPercent(0)} className={styles.paretoThresholdVertical} />
+        {points.map((point, index) => <g key={point.sku}>
+          <rect x={x(index) - Math.min(16, step * .32)} y={yGmv(point.gmv)}
+            width={Math.min(32, step * .64)} height={Math.max(0, yPercent(0) - yGmv(point.gmv))}
+            className={`${styles.paretoBar} ${query && !matches[index] ? styles.paretoMuted : ''} ${hovered === index ? styles.paretoBarActive : ''}`.trim()} />
+          {(index === 0 || index === points.length - 1 || (index + 1) % 5 === 0) &&
+            <text x={x(index)} y={height - 16} textAnchor="middle" className={styles.chartAxis}>#{index + 1}</text>}
+        </g>)}
+        <path d={line} className={styles.paretoLine} />
+        <circle cx={x(thresholdCount - 1)} cy={yPercent(points[thresholdCount - 1].cumulativePercent)} r="5" className={styles.paretoThresholdPoint} />
+        {hovered != null && points[hovered] && <circle cx={x(hovered)} cy={yPercent(points[hovered].cumulativePercent)} r="5" className={styles.paretoPoint} />}
+      </svg>
+    </div>
+    <div className={styles.paretoDetail} aria-live="polite">
+      <span className={styles.paretoRank}>#{current.rank}</span>
+      <strong>{current.name}</strong>
+      <span>{money(current.gmv)} GMV</span>
+      <span>{percent(current.cumulativePercent)} cumulative</span>
+    </div>
+    <div className={styles.paretoLegend}><span><i className={styles.paretoLegendBar} />Product GMV</span>
+      <span><i className={styles.paretoLegendLine} />Cumulative GMV</span>
+      <span><i className={styles.paretoLegendThreshold} />80% threshold</span></div>
+    <p className={styles.rankingNote}>Based on {money(total)} GMV across all products in the selected period. Scroll to inspect more products.</p>
+  </div>
+}
+
 function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
@@ -309,6 +419,9 @@ function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
     `${index ? 'L' : 'M'} ${x(index)} ${y(value)}`).join(' ')
   const areaFor = series => `${lineFor(series)} L ${x(trend.buckets.length - 1)} ${y(0)} L ${x(0)} ${y(0)} Z`
   const format = value => new Intl.NumberFormat('en-US').format(value)
+  const formatShare = value => value == null ? '—'
+    : `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(value)}%`
+  const hoveredTotal = hover == null ? 0 : trend.series.reduce((sum, series) => sum + series.values[hover], 0)
   const bucketLabel = value => period === 'annually' ? value
     : new Intl.DateTimeFormat('en-US', { month: 'short',
       ...(period === 'daily' ? { day: 'numeric' } : { year: 'numeric' }), timeZone: 'UTC' })
@@ -389,16 +502,17 @@ function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
           .sort((a, b) => b.values[hover] - a.values[hover])
           .map((series) => <span key={series.key} className={styles.productTrendTooltipRow}>
             <span><i style={{ background: productLineColors[trend.series.indexOf(series) % productLineColors.length] }} />{series.label}</span>
-            <b>{format(series.values[hover])}</b>
+            <b>{format(series.values[hover])} <small>({formatShare(hoveredTotal > 0 ? 100 * series.values[hover] / hoveredTotal : null)})</small></b>
           </span>)}
       </div>}
     </div>
     {!!trend.series.length && <div className={styles.productTrendLegend} aria-label="Chart series">
       {trend.series.map((series, index) => <button key={series.key} type="button"
         className={`${styles.productTrendLegendButton} ${activeKey === series.key ? styles.productTrendLegendActive : ''} ${activeKey && activeKey !== series.key ? styles.productTrendLegendMuted : ''}`.trim()}
-        aria-pressed={activeKey === series.key} aria-label={`Highlight ${series.label}`}
+        aria-pressed={activeKey === series.key} aria-label={`Highlight ${series.label}, ${formatShare(series.sharePercent)} of ${showSizes ? 'SKU units' : 'shown product units'} in the selected range`}
         onClick={() => setHighlightedKey(current => current === series.key ? null : series.key)}>
         <i style={{ background: productLineColors[index % productLineColors.length] }} />{series.label}
+        <small className={styles.productTrendLegendShare}>({formatShare(series.sharePercent)})</small>
       </button>)}
       {!!weekBoundaries.length && <span className={styles.productTrendWeekLegend}><i aria-hidden="true" />Week boundary (Sunday)</span>}
     </div>}
@@ -411,11 +525,16 @@ function OrdersPreview({ shopId, today, search = '', onUpdated }) {
   const [ranges, setRanges] = useState(() => ({
     orders: { period: 'monthly', fromKey: periodKey(startForPeriod(today, 'monthly'), 'monthly'),
       toKey: periodKey(today, 'monthly') },
-    products: { period: 'daily', fromKey: today, toKey: today }
+    list: { period: 'daily', fromKey: today, toKey: today },
+    chart: { period: 'monthly', fromKey: periodKey(startForPeriod(today, 'monthly'), 'monthly'),
+      toKey: periodKey(today, 'monthly') },
+    pareto: { period: 'monthly', fromKey: periodKey(startForPeriod(today, 'monthly'), 'monthly'),
+      toKey: periodKey(today, 'monthly') }
   }))
-  const { period, fromKey, toKey } = ranges[view]
+  const rangeKey = view === 'products' ? productDisplay : view
+  const { period, fromKey, toKey } = ranges[rangeKey]
   const updateRange = patch => setRanges(current => ({ ...current,
-    [view]: { ...current[view], ...patch }
+    [rangeKey]: { ...current[rangeKey], ...patch }
   }))
   const from = periodBoundary(fromKey, period, false, today)
   const to = periodBoundary(toKey, period, true, today)
@@ -449,13 +568,13 @@ function OrdersPreview({ shopId, today, search = '', onUpdated }) {
     try {
       const start = Date.parse(`${range.from}T00:00:00Z`)
       const end = Date.parse(`${range.to}T00:00:00Z`)
-      if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || range.to > today ||
-        (end - start) / 86400000 > 1095) {
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || range.to > today) {
         throw new Error(messages.invalid_period)
       }
       const opening = refreshOnOpen.current
       const asOf = Math.floor(Date.now() / 1000)
-      const snapshot = await orderCacheRequest({ shopId, ...range }, signal)
+      const cacheQuery = { shopId, ...range, ...(view === 'orders' ? { mode: 'orders' } : {}) }
+      const snapshot = await orderCacheRequest(cacheQuery, signal)
       if (signal?.aborted) return
       const missing = dateChunks(snapshot.days, day => !day.covered)
       const lastSyncedAt = snapshot.lastSyncedAt
@@ -486,9 +605,13 @@ function OrdersPreview({ shopId, today, search = '', onUpdated }) {
         } while (page && !signal?.aborted && !stopped)
         if (signal?.aborted || stopped) return
         completed += 1
-        const current = await orderCacheRequest({ shopId, ...range }, signal)
-        if (!signal?.aborted && !stopped) setResult({ ...current,
-          complete: false, completed, windowCount, pagesSynced })
+        if (windowCount <= 12 || completed % 10 === 0) {
+          const current = await orderCacheRequest(cacheQuery, signal)
+          if (!signal?.aborted && !stopped) setResult({ ...current,
+            complete: false, completed, windowCount, pagesSynced })
+        } else {
+          setResult(previous => previous ? { ...previous, completed, pagesSynced } : previous)
+        }
       }
 
       async function syncChunks(chunks, timeRangeField) {
@@ -513,7 +636,7 @@ function OrdersPreview({ shopId, today, search = '', onUpdated }) {
         await orderCacheRequest({ action: 'finish-update', shopId, asOf }, signal)
         refreshOnOpen.current = false
       }
-      const final = await orderCacheRequest({ shopId, ...range }, signal)
+      const final = await orderCacheRequest(cacheQuery, signal)
       if (!signal?.aborted) {
         setResult({ ...final, complete: final.days.every(day => day.covered),
           completed: windowCount, windowCount, pagesSynced })
@@ -526,7 +649,7 @@ function OrdersPreview({ shopId, today, search = '', onUpdated }) {
         enriched += batch.processed
         remaining = Math.max(0, remaining - batch.processed)
         if (enriched % 250 === 0 || !batch.hasMore || remaining === 0) {
-          const current = await orderCacheRequest({ shopId, ...range }, signal)
+          const current = await orderCacheRequest(cacheQuery, signal)
           remaining = Number(current.missingItemOrders) || 0
           if (!signal?.aborted) setResult({ ...current, complete: current.days.every(day => day.covered),
             completed: windowCount, windowCount, pagesSynced })
@@ -541,7 +664,7 @@ function OrdersPreview({ shopId, today, search = '', onUpdated }) {
         priceEnriched += batch.processed
         priceRemaining = Math.max(0, priceRemaining - batch.processed)
         if (priceEnriched % 250 === 0 || !batch.hasMore || priceRemaining === 0) {
-          const current = await orderCacheRequest({ shopId, ...range }, signal)
+          const current = await orderCacheRequest(cacheQuery, signal)
           priceRemaining = Number(current.missingPriceOrders) || 0
           if (!signal?.aborted) setResult({ ...current, complete: current.days.every(day => day.covered),
             completed: windowCount, windowCount, pagesSynced })
@@ -553,7 +676,7 @@ function OrdersPreview({ shopId, today, search = '', onUpdated }) {
     } finally {
       if (!signal?.aborted) setBusy(false)
     }
-  }, [shopId, today])
+  }, [shopId, today, view])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -562,25 +685,37 @@ function OrdersPreview({ shopId, today, search = '', onUpdated }) {
   }, [load, from, to])
 
   const points = aggregateOrderTrend(result?.days || [], period)
-  const values = points.map(point => point[metric])
-  const maximum = Math.max(0, ...values)
+  const values = points.map(point => point[metric] == null ? null : Number(point[metric]))
+  const knownValues = values.filter(Number.isFinite)
+  const missingGmv = metric === 'gmv' && knownValues.length !== values.length
+  const maximum = Math.max(0, ...knownValues)
   const step = Math.max(1, Math.ceil(maximum / 4))
   const ceiling = step * 4
   const height = 320
-  const plot = { left: 48, right: 16, top: 22, bottom: 44 }
+  const plot = { left: metric === 'gmv' ? 88 : 48, right: 16, top: 22, bottom: 44 }
   const plotWidth = width - plot.left - plot.right
   const plotHeight = height - plot.top - plot.bottom
   const x = index => plot.left + (points.length > 1 ? index * plotWidth / (points.length - 1) : plotWidth / 2)
   const y = value => plot.top + plotHeight * (1 - value / ceiling)
-  const line = values.map((value, index) => `${index ? 'L' : 'M'} ${x(index)} ${y(value)}`).join(' ')
+  let connected = false
+  const line = values.map((value, index) => {
+    if (!Number.isFinite(value)) { connected = false; return '' }
+    const command = connected ? 'L' : 'M'
+    connected = true
+    return `${command} ${x(index)} ${y(value)}`
+  }).filter(Boolean).join(' ')
   const tickEvery = Math.max(1, Math.ceil(points.length / 7))
   const format = value => new Intl.NumberFormat('en-US').format(value)
+  const formatMetric = value => value == null || !Number.isFinite(value) ? '—'
+    : metric === 'gmv' ? `Rp\u00a0${new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(value)}` : format(value)
+  const formatAxis = value => metric === 'gmv'
+    ? `Rp ${new Intl.NumberFormat('id-ID', { notation: 'compact', maximumFractionDigits: 1 }).format(value)}` : format(value)
   const dateLabel = date => date && !Number.isNaN(Date.parse(`${date}T00:00:00Z`))
     ? new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${date}T00:00:00Z`)) : '—'
   const pointLabel = date => period === 'annually' ? date : period === 'monthly'
     ? new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric' }).format(new Date(`${date}-01T00:00:00Z`)) : dateLabel(date)
-  const metricLabel = metric === 'orders' ? 'Orders' : 'Products'
-  const total = values.reduce((sum, value) => sum + value, 0)
+  const metricLabel = metric === 'orders' ? 'Order' : metric === 'quantity' ? 'Product' : 'GMV'
+  const total = missingGmv ? null : knownValues.reduce((sum, value) => sum + value, 0)
   const rankedProducts = result?.allProducts || result?.products || []
   const matchingProducts = search.trim()
     ? rankedProducts.filter(product => `${product.sku} ${product.name}`.toUpperCase().includes(search.trim().toUpperCase()))
@@ -589,6 +724,13 @@ function OrdersPreview({ shopId, today, search = '', onUpdated }) {
     ? matchingProducts.reduce((sum, product) => sum + Number(product.quantity || 0), 0)
     : Number(result?.totalUnits ?? rankedProducts.reduce((sum, product) => sum + Number(product.quantity || 0), 0))
   const rankedSkuCount = search.trim() ? matchingProducts.length : Number(result?.totalProducts ?? rankedProducts.length)
+  const rankedTotalGmv = !result || Number(result.missingItemOrders) > 0 ? null
+    : search.trim()
+      ? matchingProducts.every(product => product.gmv != null)
+        ? matchingProducts.reduce((sum, product) => sum + Number(product.gmv), 0) : null
+      : result.totalGmv == null ? null : Number(result.totalGmv)
+  const formattedGmv = Number.isFinite(rankedTotalGmv)
+    ? `Rp\u00a0${new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(rankedTotalGmv)}` : '—'
 
   return <section className={styles.chartCard} aria-label="Shopee sales snapshot">
     <div className={styles.viewHeader}>
@@ -602,14 +744,17 @@ function OrdersPreview({ shopId, today, search = '', onUpdated }) {
       </div>
       <div className={styles.chartControls}>
         {view === 'orders' && <div className={styles.metricToggle} role="group" aria-label="Chart metric">
-          <button type="button" className={metric === 'orders' ? styles.metricActive : ''} aria-pressed={metric === 'orders'} onClick={() => { setMetric('orders'); setHover(null) }}>Orders</button>
-          <button type="button" className={metric === 'quantity' ? styles.metricActive : ''} aria-pressed={metric === 'quantity'} onClick={() => { setMetric('quantity'); setHover(null) }}>Products</button>
+          <button type="button" className={metric === 'orders' ? styles.metricActive : ''} aria-pressed={metric === 'orders'} onClick={() => { setMetric('orders'); setHover(null) }}>Order</button>
+          <button type="button" className={metric === 'quantity' ? styles.metricActive : ''} aria-pressed={metric === 'quantity'} onClick={() => { setMetric('quantity'); setHover(null) }}>Product</button>
+          <button type="button" className={metric === 'gmv' ? styles.metricActive : ''} aria-pressed={metric === 'gmv'} onClick={() => { setMetric('gmv'); setHover(null) }}>GMV</button>
         </div>}
         {view === 'products' && <div className={styles.metricToggle} role="group" aria-label="Product display">
           <button type="button" className={productDisplay === 'list' ? styles.metricActive : ''}
             aria-pressed={productDisplay === 'list'} onClick={() => setProductDisplay('list')}>List</button>
           <button type="button" className={productDisplay === 'chart' ? styles.metricActive : ''}
-            aria-pressed={productDisplay === 'chart'} onClick={() => setProductDisplay('chart')}>Line Chart</button>
+            aria-pressed={productDisplay === 'chart'} onClick={() => setProductDisplay('chart')}>Line</button>
+          <button type="button" className={productDisplay === 'pareto' ? styles.metricActive : ''}
+            aria-pressed={productDisplay === 'pareto'} onClick={() => setProductDisplay('pareto')}>Pareto</button>
         </div>}
         <div className={styles.metricToggle} role="group" aria-label="Chart interval">
           {['daily', 'monthly', 'annually'].map(option => <button key={option} type="button" className={period === option ? styles.metricActive : ''}
@@ -631,11 +776,11 @@ function OrdersPreview({ shopId, today, search = '', onUpdated }) {
       </div>
     </div>
     {view === 'orders' ? <>
-    <div className={styles.chartSummary}><strong>{result ? format(total) : '—'}</strong><span>{metricLabel} · {dateLabel(from)}–{dateLabel(to)}{busy && result && !result.complete ? ` · Syncing ${result.completed}/${result.windowCount} time windows · ${result.pagesSynced} pages` : ''}{error && result ? ' · Cached data' : ''}</span></div>
+    <div className={styles.chartSummary}><strong>{result ? formatMetric(total) : '—'}</strong><span>{metricLabel} · {dateLabel(from)}–{dateLabel(to)}{busy && result && !result.complete ? ` · Syncing ${result.completed}/${result.windowCount} time windows · ${result.pagesSynced} pages` : ''}{error && result ? ' · Cached data' : ''}</span></div>
     {error && <p className={styles.error} role="alert">{error}</p>}
     <div ref={chartRef} className={styles.chartViewport} aria-busy={busy}>
       {result ? <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img"
-        aria-label={`${metricLabel} ${period} trend, total ${format(total)} from ${from} to ${to}`}
+        aria-label={`${metricLabel} ${period} trend, total ${formatMetric(total)} from ${from} to ${to}`}
         onPointerMove={event => {
           const rect = event.currentTarget.getBoundingClientRect()
           const pointX = (event.clientX - rect.left) * width / rect.width
@@ -644,24 +789,31 @@ function OrdersPreview({ shopId, today, search = '', onUpdated }) {
         }} onPointerLeave={() => setHover(null)}>
         {[0, 1, 2, 3, 4].map(tick => <g key={tick}>
           <line x1={plot.left} x2={width - plot.right} y1={y(step * tick)} y2={y(step * tick)} className={styles.chartGrid} />
-          <text x={plot.left - 10} y={y(step * tick) + 4} textAnchor="end" className={styles.chartAxis}>{format(step * tick)}</text>
+          <text x={plot.left - 10} y={y(step * tick) + 4} textAnchor="end" className={styles.chartAxis}>{formatAxis(step * tick)}</text>
         </g>)}
-        {line && <><path d={`${line} L ${x(points.length - 1)} ${y(0)} L ${x(0)} ${y(0)} Z`} className={styles.chartArea} />
+        {line && <>{!missingGmv && <path d={`${line} L ${x(points.length - 1)} ${y(0)} L ${x(0)} ${y(0)} Z`} className={styles.chartArea} />}
           <path d={line} className={styles.chartLine} /></>}
+        {knownValues.length === 1 && <circle cx={x(values.findIndex(Number.isFinite))} cy={y(knownValues[0])} r="4" className={styles.chartPoint} />}
         {points.map((point, index) => (index % tickEvery === 0 || index === points.length - 1) && <text key={point.date} x={x(index)} y={height - 13}
           textAnchor={index === 0 ? 'start' : index === points.length - 1 ? 'end' : 'middle'} className={styles.chartAxis}>{pointLabel(point.date)}</text>)}
         {hover !== null && <><line x1={x(hover)} x2={x(hover)} y1={plot.top} y2={y(0)} className={styles.chartCrosshair} />
-          <circle cx={x(hover)} cy={y(values[hover])} r="5" className={styles.chartPoint} /></>}
+          {Number.isFinite(values[hover]) && <circle cx={x(hover)} cy={y(values[hover])} r="5" className={styles.chartPoint} />}</>}
       </svg> : <div className={styles.chartPlaceholder}>{busy ? 'Loading Shopee data…' : error ? 'Chart unavailable.' : 'No data yet.'}</div>}
-      {hover !== null && !busy && points[hover] && <div className={styles.chartTooltip} style={{ left: Math.min(x(hover), width - 160), top: Math.max(14, y(values[hover]) - 68) }} role="tooltip">
-        <strong>{pointLabel(points[hover].date)}</strong><span>{metricLabel}: {format(values[hover])}</span>
+      {hover !== null && !busy && points[hover] && <div className={styles.chartTooltip} style={{ left: Math.min(x(hover), width - 160), top: Number.isFinite(values[hover]) ? Math.max(14, y(values[hover]) - 68) : 14 }} role="tooltip">
+        <strong>{pointLabel(points[hover].date)}</strong><span>{metricLabel}: {formatMetric(values[hover])}</span>
       </div>}
       {busy && result && <div className={styles.chartLoading}>Loading order data…</div>}
     </div>
-    {result && !busy && !error && total === 0 && <p className={styles.chartEmpty}>No {metric === 'orders' ? 'orders' : 'products sold'} in this period.</p>}
+    {result && missingGmv && <p className={styles.chartEmpty}>GMV is unavailable for dates with missing item prices.</p>}
+    {result && !busy && !error && total === 0 && <p className={styles.chartEmpty}>No {metric === 'orders' ? 'orders' : metric === 'quantity' ? 'products sold' : 'GMV'} in this period.</p>}
     </> : <>
-      <div className={styles.chartSummary}><strong>{result ? format(rankedTotalQty) : '—'}</strong>
-        <span>Total Qty · {result ? `${format(rankedSkuCount)} ${search.trim() ? 'matching ' : ''}products` : '—'} · {dateLabel(from)}–{dateLabel(to)}</span></div>
+      <div className={`${styles.chartSummary} ${styles.productSummary}`}>
+        <div className={styles.productSummaryMetric}><strong>{result ? format(rankedTotalQty) : '—'}</strong><span>Total Qty,</span></div>
+        <div className={styles.productSummaryGmv}><span>worth</span>
+          <div className={styles.productSummaryMetric}><strong>{formattedGmv}</strong><span>Total GMV</span></div>
+        </div>
+        <span className={styles.productSummaryContext}>· {result ? `${format(rankedSkuCount)} ${search.trim() ? 'matching ' : ''}products` : '—'} · {dateLabel(from)}–{dateLabel(to)}</span>
+      </div>
       {error && <p className={styles.error} role="alert">{error}</p>}
       {productDisplay === 'list'
         ? <ProductRanking products={result?.allProducts || result?.products || []} categories={result?.categories || []}
@@ -669,7 +821,9 @@ function OrdersPreview({ shopId, today, search = '', onUpdated }) {
           totalUnits={result?.totalUnits} totalGmv={result?.totalGmv}
           missingItemOrders={result?.missingItemOrders} missingPriceOrders={result?.missingPriceOrders}
           busy={busy} search={search} />
-        : <TopProductChart shopId={shopId} from={from} to={to} period={period} search={search} ordersBusy={busy} />}
+        : productDisplay === 'pareto'
+          ? <ProductPareto result={result} busy={busy} search={search} />
+          : <TopProductChart shopId={shopId} from={from} to={to} period={period} search={search} ordersBusy={busy} />}
     </>}
     <p className={styles.chartFootnote}>* Excludes cancelled and unpaid orders.</p>
   </section>

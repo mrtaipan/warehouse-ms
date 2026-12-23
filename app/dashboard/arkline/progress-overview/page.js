@@ -12,6 +12,7 @@ import {
 } from '../directory/po-directory-utils'
 import MaterialInspectionModal from './material-inspection-modal'
 import SalesSnapshot from './sales-snapshot'
+import InventoryDifference from './inventory-difference'
 import { printMaterialInspectionPdf } from './print-material-inspection'
 import { appendPdfPages } from './cmt-inspection-pdf'
 
@@ -2151,7 +2152,7 @@ export default function ArklineProgressOverviewPage() {
   const [materialRows, setMaterialRows] = useState([])
   const [inventoryRows, setInventoryRows] = useState([])
   const [inventoryError, setInventoryError] = useState('')
-  const [inventorySource, setInventorySource] = useState('wms')
+  const [showInventoryDifference, setShowInventoryDifference] = useState(false)
   const [inventorySearch, setInventorySearch] = useState('')
   const [salesSearch, setSalesSearch] = useState('')
   const [salesRefreshKey, setSalesRefreshKey] = useState(0)
@@ -5509,7 +5510,7 @@ export default function ArklineProgressOverviewPage() {
             ) : null}
           </div>
 
-          {!(view === 'inventory' && inventorySource === 'shopee') && <div className={styles.toolbar}>
+          <div className={styles.toolbar}>
             <div className={styles.filterCluster}>
               {view === 'sales' ? <div className={styles.filterField}>
                 <span>Search Item</span>
@@ -5546,12 +5547,12 @@ export default function ArklineProgressOverviewPage() {
                   : loadError || message || `Refreshed at ${lastRefresh.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`}
               </div>
             </div>
-          </div>}
+          </div>
         </div>
 
         {accessLoading || !view ? (
           <div className={styles.emptyColumn}>Loading progress snapshot...</div>
-        ) : loading && view !== 'sales' && !(view === 'inventory' && inventorySource === 'shopee') ? (
+        ) : loading && view !== 'sales' ? (
           <div className={styles.emptyColumn}>Loading progress snapshot...</div>
         ) : view === 'sales' && role === 'admin' ? (
           <SalesSnapshot key={salesRefreshKey} search={salesSearch} onUpdated={setSalesLastRefresh} />
@@ -5701,15 +5702,7 @@ export default function ArklineProgressOverviewPage() {
           </>
         ) : view === 'inventory' ? (
           <section className={styles.inventorySnapshotShell} aria-label="Inventory snapshot">
-            <div className={`${styles.inventoryFilters} ${inventorySource === 'shopee' ? styles.inventoryFiltersShopee : ''}`.trim()}>
-              {role === 'admin' && <label className={styles.filterField}>
-                <span>Source</span>
-                <select className={styles.select} value={inventorySource} onChange={(event) => setInventorySource(event.target.value)}>
-                  <option value="wms">WMS</option>
-                  <option value="shopee">Shopee</option>
-                </select>
-              </label>}
-              {inventorySource === 'wms' && <>
+            <div className={styles.inventoryFilters}>
               <label className={styles.filterField}>
                 <span>Category</span>
                 <select className={styles.select} value={inventoryCategoryFilter} onChange={(event) => {
@@ -5735,9 +5728,12 @@ export default function ArklineProgressOverviewPage() {
                 </select>
               </label>
               <div className={styles.inventoryRecordCount}>{formatNumber(inventorySnapshot.models.length)} SKU(s)</div>
-              </>}
+              {role === 'admin' && <label className={styles.receiptCheckbox}>
+                <input type="checkbox" checked={showInventoryDifference} onChange={(event) => setShowInventoryDifference(event.target.checked)} />
+                Difference
+              </label>}
             </div>
-            {inventorySource === 'shopee' ? <SalesSnapshot stockOnly /> : inventoryError ? <div className={styles.inventoryEmptyState}>{inventoryError}</div> : !inventorySnapshot.models.length ? (
+            {inventoryError ? <div className={styles.inventoryEmptyState}>{inventoryError}</div> : role === 'admin' && showInventoryDifference ? <InventoryDifference refreshVersion={lastRefresh.getTime()} rows={inventoryRows} search={inventorySearch} category={inventoryCategoryFilter} procurement={inventoryProcurementCategoryFilter} size={inventorySizeFilter} sort={inventorySort} /> : !inventorySnapshot.models.length ? (
               <div className={styles.inventoryEmptyState}>{inventoryRows.length ? 'No inventory matches these filters.' : 'No available warehouse inventory found.'}</div>
             ) : (
               <div className={styles.inventoryTableWrap}>

@@ -9,6 +9,7 @@ import { ADMIN_EMAIL } from '@/utils/permissions'
 import { getProfileByAuthenticatedUser } from '@/utils/user-profiles'
 import { fetchAllRows } from './fetch-all-rows.mjs'
 import { hasHostDetailFilters, showHostDetailCredits } from './host-detail-window.mjs'
+import OrderTimingChart from './order-timing-chart'
 
 import shellStyles from '../../arkline.module.css'
 import useArklineAccess from '../../use-arkline-access'
@@ -315,6 +316,8 @@ export default function LiveReportingClient({ mobile = false, mobileView = 'entr
   const [expandedPeriodYear, setExpandedPeriodYear] = useState(getCurrentYearValue)
   const periodPickerRef = useRef(null)
   const [trendGroup, setTrendGroup] = useState('MONTH')
+  const [chartView, setChartView] = useState('GMV')
+  const [orderTiming, setOrderTiming] = useState({ status: 'idle', bins: [], total: 0 })
   const [leaderboardChannel, setLeaderboardChannel] = useState('ALL')
   const [leaderboardMetric, setLeaderboardMetric] = useState('GMV')
   const [hoveredTrendKey, setHoveredTrendKey] = useState('')
@@ -513,6 +516,21 @@ export default function LiveReportingClient({ mobile = false, mobileView = 'entr
   }, [])
 
   const periodFilter = monthFilter !== 'all' && yearFilter !== 'all' ? `${yearFilter}-${monthFilter}` : ''
+  useEffect(() => {
+    if (chartView !== 'ORDERS' || !canView) return
+    const controller = new AbortController()
+    setOrderTiming({ status: 'loading', bins: [], total: 0 })
+    fetch(`/api/arkline/live-reporting/order-timing?period=${periodFilter || 'all'}`, {
+      signal: controller.signal, cache: 'no-store',
+    }).then(async response => {
+      const result = await response.json()
+      if (!response.ok || result.status !== 'ok' || !Array.isArray(result.bins)) throw new Error('Order timing unavailable')
+      setOrderTiming({ status: 'ready', bins: result.bins, total: result.total })
+    }).catch(error => {
+      if (error.name !== 'AbortError') setOrderTiming({ status: 'error', bins: [], total: 0 })
+    })
+    return () => controller.abort()
+  }, [chartView, canView, periodFilter])
   const periodYears = useMemo(() => {
     const years = new Set([getCurrentYearValue()])
     for (const item of [...sessions, ...credits]) {
@@ -1030,9 +1048,13 @@ export default function LiveReportingClient({ mobile = false, mobileView = 'entr
               <section className={styles.liveTrendPanel}>
                 <div className={styles.sectionHead}>
                   <div>
-                    <h2 className={styles.sectionTitle}>GMV Trend</h2>
+                    <select className={styles.chartViewSelect} aria-label="Chart view" value={chartView}
+                      onChange={event => { setChartView(event.target.value); setHoveredTrendKey('') }}>
+                      <option value="GMV">GMV Trend</option>
+                      <option value="ORDERS">Shopee Order Timing</option>
+                    </select>
                   </div>
-                  <div className={styles.segmentedControl}>
+                  {chartView === 'GMV' ? <div className={styles.segmentedControl}>
                     {['DAY', 'MONTH', 'YEAR'].map((item) => (
                       <button
                         key={item}
@@ -1044,11 +1066,15 @@ export default function LiveReportingClient({ mobile = false, mobileView = 'entr
                         {item === 'DAY' ? 'Day' : item === 'MONTH' ? 'Month' : 'Year'}
                       </button>
                     ))}
-                  </div>
+                  </div> : null}
                 </div>
 
                 <div className={styles.liveTrendChartWrap}>
-                  {!trendChart.labels.length ? (
+                  {chartView === 'ORDERS' ? (
+                    orderTiming.status === 'loading' || orderTiming.status === 'idle' ? <div className={styles.emptyState}>Loading order timing...</div>
+                      : orderTiming.status === 'error' ? <div className={styles.emptyState}>Shopee order timing is unavailable.</div>
+                        : <OrderTimingChart bins={orderTiming.bins} total={orderTiming.total} />
+                  ) : !trendChart.labels.length ? (
                     <div className={styles.emptyState}>No GMV trend data found for the selected period.</div>
                   ) : (
                     <svg viewBox="0 0 720 224" className={styles.liveTrendChart} aria-label="Live GMV trend chart">

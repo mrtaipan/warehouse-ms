@@ -17,6 +17,9 @@
 .toggle button:hover { color: #0f172a; }
 .toggle button.active { background: #0f172a; color: #fff; }
 .toggle button:focus-visible, .dates input:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
+.syncButton { min-height: 40px; padding: 8px 14px; border: 0; border-radius: 8px; background: #0f766e; color: #fff; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
+.syncButton:disabled { opacity: .55; cursor: not-allowed; }
+.syncButton:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
 .dates { display: flex; flex-wrap: wrap; gap: 12px; }
 .dates label { display: grid; gap: 5px; color: #64748b; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 .dates input { min-height: 40px; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #0f172a; font: inherit; font-size: 12px; }

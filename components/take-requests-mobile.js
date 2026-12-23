@@ -20,17 +20,21 @@ const REQUEST_FILTER_OPTIONS = [
 ]
 
 async function fetchOpenRequests() {
-  const { data, error } = await supabase
+  let result = await supabase
     .from(TAKE_REQUESTS_TABLE)
-    .select('id, requester_name, item_name, size, qty, take_from, storage_id, search_term, source_type, note, created_at, destination_area, return_case_id')
+    .select('id, requester_name, item_name, size, qty, take_from, storage_id, search_term, source_type, note, created_at, destination_area, return_case_id, birthday_gift_request_id')
     .eq('request_status', 'open')
     .order('created_at', { ascending: false })
 
-  if (error) {
-    throw error
+  if (result.error && ['42703', 'PGRST204'].includes(result.error.code) && /birthday_gift_request_id/i.test(result.error.message)) {
+    result = await supabase.from(TAKE_REQUESTS_TABLE)
+      .select('id, requester_name, item_name, size, qty, take_from, storage_id, search_term, source_type, note, created_at, destination_area, return_case_id')
+      .eq('request_status', 'open')
+      .order('created_at', { ascending: false })
   }
 
-  return data || []
+  if (result.error) throw result.error
+  return result.data || []
 }
 
 async function fetchOpenLoanTasks(currentUserId, isAdmin) {
@@ -174,7 +178,7 @@ async function fetchSourceOptions(row) {
     }))
 
   const wmsOptions = Array.from(new Map(rawOptions.map((item) => [String(item.storageId), item])).values())
-  if (normalizeRequestSource(row.source_type) !== 'ARKLINE' || wmsOptions.length > 0) return wmsOptions
+  if (row.birthday_gift_request_id || normalizeRequestSource(row.source_type) !== 'ARKLINE' || wmsOptions.length > 0) return wmsOptions
 
   const { data: rejectRows, error: rejectError } = await supabase.rpc('list_arkline_restock_reject_sources', { p_request_id: row.id })
   if (rejectError) throw rejectError
@@ -391,7 +395,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
     setSelectedRequest(row)
     setActualQty(String(row.qty || ''))
     setSourceOptions([])
-    setSelectedSourceValue(row.requestKind === 'LOAN' || row.destination_area === 'RETUR_KEEPING' || normalizeRequestSource(row.source_type) === 'ARKLINE' ? '' : 'unrecorded')
+    setSelectedSourceValue(row.birthday_gift_request_id || row.requestKind === 'LOAN' || row.destination_area === 'RETUR_KEEPING' || normalizeRequestSource(row.source_type) === 'ARKLINE' ? '' : 'unrecorded')
     setManualLoanSource('')
     setRejectReleaseReason('')
     setRejectReleaseDestination('')
@@ -423,7 +427,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
       }
       const options = await fetchSourceOptions(row)
       setSourceOptions(options)
-      setSelectedSourceValue(options[0]?.value || (options[0]?.storageId ? String(options[0].storageId) : normalizeRequestSource(row.source_type) === 'ARKLINE' ? '' : 'unrecorded'))
+      setSelectedSourceValue(options[0]?.value || (options[0]?.storageId ? String(options[0].storageId) : row.birthday_gift_request_id || normalizeRequestSource(row.source_type) === 'ARKLINE' ? '' : 'unrecorded'))
       const refreshedTakeFrom = buildLocationSummary(options)
       if (refreshedTakeFrom) {
         setSelectedRequest((currentRequest) =>
@@ -469,6 +473,27 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
     if (fulfilledQty <= 0) {
       setError('Qty yang diambil harus lebih dari 0.')
       setCompletingId('')
+      return
+    }
+
+    if (selectedRequest.birthday_gift_request_id) {
+      try {
+        if (fulfilledQty !== 1) throw new Error('Birthday Gift must be picked as exactly 1 item.')
+        const source = sourceOptions.find((option) => String(option.storageId) === selectedSourceValue)
+        if (!source || source.qty < 1) throw new Error('Choose a warehouse stock location with this gift in stock.')
+        const { error: completeError } = await supabase.rpc('complete_birthday_gift_restock', {
+          p_request_id: selectedRequest.id,
+          p_source_storage_id: source.storageId,
+        })
+        if (completeError) throw completeError
+        await refreshRequests(false)
+        setSuccess('Birthday Gift handed to Warehouse Leader. 1 item deducted from stock.')
+        closeCompleteModal()
+      } catch (completeError) {
+        setError(completeError.message || 'Could not complete the Birthday Gift pick.')
+      } finally {
+        setCompletingId('')
+      }
       return
     }
 
@@ -903,7 +928,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
                           <input type="radio" name="takeSource" value="OTHER" checked={selectedSourceValue === 'OTHER'} onChange={(event) => setSelectedSourceValue(event.target.value)} />
                           <span style={styles.sourceOptionText}>Other location (outside WMS)</span>
                         </label> : null}
-                        {selectedRequest.requestKind !== 'LOAN' && selectedRequest.destination_area !== 'RETUR_KEEPING' && normalizeRequestSource(selectedRequest.source_type) !== 'ARKLINE' ? <label style={styles.sourceOption}>
+                        {selectedRequest.requestKind !== 'LOAN' && !selectedRequest.birthday_gift_request_id && selectedRequest.destination_area !== 'RETUR_KEEPING' && normalizeRequestSource(selectedRequest.source_type) !== 'ARKLINE' ? <label style={styles.sourceOption}>
                           <input
                             type="radio"
                             name="takeSource"
@@ -913,8 +938,8 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
                           />
                           <span style={styles.sourceOptionText}>Location is not found</span>
                         </label> : null}
-                        {selectedRequest.requestKind !== 'LOAN' && selectedRequest.destination_area !== 'RETUR_KEEPING' && normalizeRequestSource(selectedRequest.source_type) === 'ARKLINE' && sourceOptions.length === 0 ? (
-                          <div style={styles.sourceLoadingBox}>No matching WMS in stock &amp; reject storage.</div>
+                        {selectedRequest.requestKind !== 'LOAN' && selectedRequest.destination_area !== 'RETUR_KEEPING' && sourceOptions.length === 0 && (selectedRequest.birthday_gift_request_id || normalizeRequestSource(selectedRequest.source_type) === 'ARKLINE') ? (
+                          <div style={styles.sourceLoadingBox}>{selectedRequest.birthday_gift_request_id ? 'No matching gift stock at this group and size yet.' : 'No matching WMS in stock & reject storage.'}</div>
                         ) : null}
                       </>
                     )}
@@ -937,7 +962,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
                     inputMode="numeric"
                     required
                   />
-                  {selectedRequest.requestKind !== 'LOAN' && selectedRequest.destination_area !== 'RETUR_KEEPING' && Number(actualQty || 0) > requestedQtyForDisplay(selectedRequest) ? (
+                  {selectedRequest.requestKind !== 'LOAN' && !selectedRequest.birthday_gift_request_id && selectedRequest.destination_area !== 'RETUR_KEEPING' && Number(actualQty || 0) > requestedQtyForDisplay(selectedRequest) ? (
                     <span style={styles.helperText}>
                       Excess for shelving: {Number(actualQty || 0) - requestedQtyForDisplay(selectedRequest)}
                     </span>
@@ -953,7 +978,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
                   <button
                     type="submit"
                     style={styles.modalCompleteButton}
-                    disabled={completingId === selectedRequest.id || ((selectedRequest.requestKind === 'LOAN' || selectedRequest.destination_area === 'RETUR_KEEPING' || normalizeRequestSource(selectedRequest.source_type) === 'ARKLINE') && (loadingSourceOptions || !selectedSourceValue)) || (sourceOptions.some((option) => option.sourceType === 'REJECT_KOLI' && option.value === selectedSourceValue) && (!rejectReleaseReason.trim() || !rejectReleaseDestination.trim()))}
+                    disabled={completingId === selectedRequest.id || ((selectedRequest.birthday_gift_request_id || selectedRequest.requestKind === 'LOAN' || selectedRequest.destination_area === 'RETUR_KEEPING' || normalizeRequestSource(selectedRequest.source_type) === 'ARKLINE') && (loadingSourceOptions || !selectedSourceValue)) || (sourceOptions.some((option) => option.sourceType === 'REJECT_KOLI' && option.value === selectedSourceValue) && (!rejectReleaseReason.trim() || !rejectReleaseDestination.trim()))}
                     aria-label={completingId === selectedRequest.id ? 'Processing request' : selectedRequest.requestKind === 'LOAN' ? 'Issue loan item' : 'Complete request'}
                     title={selectedRequest.requestKind === 'LOAN' ? 'Issue loan item' : 'Complete request'}
                   >

@@ -1008,6 +1008,100 @@
   font-weight: 700;
 }
 
+.chartViewSelect {
+  max-width: 100%;
+  padding: 6px 28px 6px 8px;
+  border: 1px solid #dbe3ee;
+  border-radius: 8px;
+  background-color: #fff;
+  color: #172338;
+  font: inherit;
+  font-size: 20px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.chartViewSelect:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.orderTiming {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.orderTimingLegend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  color: #475569;
+  font-size: 11px;
+}
+
+.orderTimingLegend button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.orderTimingLegend button[aria-pressed='true'] {
+  border-color: var(--band-color);
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.orderTimingLegend button:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.orderTimingLegend i {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+
+.orderTimingPlot svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.orderTimingCount,
+.orderTimingDay {
+  fill: #334155;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.orderTimingRibbon,
+.orderTimingHit {
+  cursor: pointer;
+}
+
+.orderTimingRibbon:focus-visible {
+  stroke: #0f172a;
+  stroke-width: 2;
+}
+
+.orderTimingInsight {
+  margin: 0;
+  color: #475569;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .rankingList,
 .sessionList {
   display: flex;

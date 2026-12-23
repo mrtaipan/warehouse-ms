@@ -4,8 +4,7 @@ import { useMemo, useState } from 'react'
 
 import styles from '../arkline/arkline.module.css'
 import LeaveApprovalClient from './leave-approval-client'
-import { approveBirthdayGiftRequest } from './actions'
-import PublicRequestLinkClient from './public-request-link-client'
+import BirthdayGiftApprovalClient from './birthday-gift-approval-client'
 
 function formatDateValue(value) {
   if (!value) return '-'
@@ -564,7 +563,6 @@ export default function RequestPanelsClient({
   peopleRows,
   publicHolidayRows,
   holidayMissing,
-  canCreatePublicRequest,
 }) {
   const [openModal, setOpenModal] = useState(false)
   const [openCalendar, setOpenCalendar] = useState(false)
@@ -588,16 +586,6 @@ export default function RequestPanelsClient({
 
   const submittedCount = visibleRows.filter((item) => item.status === 'SUBMITTED').length
   const hasMissing = leaveMissing || giftMissing
-  const peopleOptions = useMemo(() => {
-    return (peopleRows || [])
-      .filter((person) => !String(person.email || '').trim())
-      .map((person) => ({
-        id: person.id,
-        label: `${person.display_name || person.id}${person.group ? ` - ${person.group}` : ''}`,
-      }))
-      .sort((a, b) => a.label.localeCompare(b.label))
-  }, [peopleRows])
-
   return (
     <>
       <section style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '18px', overflow: 'hidden' }}>
@@ -626,7 +614,6 @@ export default function RequestPanelsClient({
             <button type="button" className={styles.secondaryButton} style={{ minHeight: '28px', borderRadius: '999px', fontSize: '11px' }} onClick={() => setOpenModal(true)}>
               View Detail
             </button>
-            <PublicRequestLinkClient canCreate={canCreatePublicRequest} peopleOptions={peopleOptions} />
           </div>
           <span
             style={{
@@ -686,22 +673,7 @@ export default function RequestPanelsClient({
                         <LeaveApprovalClient requestId={item.rawId} />
                       </>
                     ) : (
-                      <>
-                        <form action={approveBirthdayGiftRequest}>
-                          <input type="hidden" name="request_id" value={item.rawId} />
-                          <input type="hidden" name="next_status" value="APPROVED" />
-                          <button type="submit" className={styles.primaryButton} style={{ minHeight: '30px', borderRadius: '999px', fontSize: '11px' }}>
-                            Approve
-                          </button>
-                        </form>
-                        <form action={approveBirthdayGiftRequest}>
-                          <input type="hidden" name="request_id" value={item.rawId} />
-                          <input type="hidden" name="next_status" value="REJECTED" />
-                          <button type="submit" className={styles.secondaryButton} style={{ minHeight: '30px', borderRadius: '999px', fontSize: '11px' }}>
-                            Reject
-                          </button>
-                        </form>
-                      </>
+                      <BirthdayGiftApprovalClient requestId={item.rawId} />
                     )}
                   </div>
                 ) : null}

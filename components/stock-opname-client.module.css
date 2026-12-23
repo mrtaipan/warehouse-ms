@@ -180,3 +180,66 @@
   .sessionModal .addFields .primaryButton{grid-column:auto}
   .createResults button,.suggestions button{min-height:44px;touch-action:manipulation}
 }
+.reportViewToggle{display:inline-flex;gap:2px;padding:3px;border:1px solid #dbe2ea;border-radius:8px;background:#f1f5f9}
+.reportViewToggle button{min-height:28px;min-width:52px;border:0;border-radius:5px;background:transparent;color:#64748b;font:inherit;font-size:12px;font-weight:700;padding:0 8px;cursor:pointer}
+.reportViewToggle button[aria-pressed=true]{background:#fff;color:#111827;box-shadow:0 1px 3px rgb(15 23 42 / 8%)}
+.modelReport{border:1px solid #dce2e8;border-radius:8px;overflow:hidden;background:#fff}
+.modelLegend,.modelGroup>summary,.sizeGroup>summary,.historyHeading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.modelLegend{padding:10px 14px;background:#eef1f4;color:#526176;font-size:12px;font-weight:700}
+.modelGroup+.modelGroup,.sizeGroup+.sizeGroup{border-top:1px solid #dce2e8}
+.modelGroup>summary,.sizeGroup>summary{cursor:pointer;list-style:none;padding:12px 14px}
+.modelGroup>summary::-webkit-details-marker,.sizeGroup>summary::-webkit-details-marker{display:none}
+.modelGroup>summary::before,.sizeGroup>summary::before{content:'+';font-weight:800;color:#526176;width:16px;flex:none}
+.modelGroup[open]>summary::before,.sizeGroup[open]>summary::before{content:'-'}
+.modelIdentity{display:grid;gap:3px;flex:1;min-width:0}
+.modelIdentity span{font-size:13px;color:#526176}
+.balance{display:inline-flex;align-items:center;gap:12px;white-space:nowrap;font-variant-numeric:tabular-nums;font-size:13px;margin-left:auto}
+.modelChildren{background:#f6f8fa;padding:0 12px 12px 30px}
+.sizeGroup{background:#fff}
+.sessionHistory{padding:0 12px 12px 30px}
+.historyEntry{padding:10px 0}
+.historyHeading{flex-wrap:wrap;margin-bottom:8px;font-size:13px;color:#526176}
+.historyHeading strong{color:#172333}
+@media(max-width:650px){.modelLegend,.modelGroup>summary,.sizeGroup>summary{padding:9px}.balance{gap:6px;font-size:12px}.modelChildren,.sessionHistory{padding-left:10px}.modelLegend{font-size:10px}}
+
+.printSelection,.printSelection label{display:flex;align-items:center;gap:8px}
+.printSelection{margin:12px 0;color:#526176;font-size:13px}
+.reportCheck{width:17px;height:17px;accent-color:#172333;cursor:pointer;flex:none}
+
+.titleIdentity{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.titleIdentity h2{margin:0}
+.titleActions .activeBadge{margin-left:4px}
+.printButton{position:relative;min-height:40px}
+.printBadge{position:absolute;right:-6px;top:-6px;min-width:18px;height:18px;padding:0 4px;display:grid;place-items:center;border-radius:10px;background:#172333;color:#fff;font-size:10px;font-weight:800;line-height:1;border:1px solid #fff}
+.checkHeader{width:42px;text-align:center!important}
+.modelLegend .reportCheck{margin:0}
+@media(max-width:650px){.titleActions .activeBadge{margin-left:auto}.titleIdentity{gap:8px}}
+
+.tableMeta{margin:8px 0;color:#64748b;text-align:right;font-size:12px;font-weight:500}
+.centerDifference{text-align:center!important;vertical-align:middle!important;font-variant-numeric:tabular-nums}
+.modelFilters{display:flex;gap:8px;align-items:end;margin:12px 0}
+.modelFilters .input{width:min(320px,100%)}
+.matrixTable{min-width:760px}
+.matrixTable thead th{background:#dce7ec;color:#000;text-align:center}
+.matrixTable thead th:first-child{min-width:250px;text-align:left}
+.matrixTable td,.matrixTable tfoot th{text-align:center;vertical-align:middle;font-variant-numeric:tabular-nums}
+.matrixTable tbody th{font-size:13px;text-transform:none;background:transparent;border-bottom:1px solid #e6eaf0}
+.matrixTable tbody:nth-of-type(even){background:#fbfcfd}
+.matrixTable .matrixTotal{background:#dce7ec;color:#000;text-align:center;font-weight:700}
+.matrixTable thead .matrixTotal,.matrixTable tfoot .matrixTotal{background:#cbd9e0;color:#000}
+.matrixTable tfoot th,.matrixTable tfoot td{background:#eef2f7;font-weight:700;padding:12px}
+.matrixTable tfoot th{text-align:left}
+.matrixExpand{display:flex;align-items:center;gap:9px;text-align:left;background:none;border:0;color:inherit;font:inherit;cursor:pointer;padding:0}
+.expandMark{display:grid;place-items:center;width:24px;height:24px;border:1px solid #cbd5df;border-radius:5px;font-weight:800;flex:none}
+.matrixTable .matrixDetails{padding:10px 14px;background:#f3f6f8;text-align:left}
+.matrixTable :is(th,td,button,span,strong,summary,details,p){color:#000}
+.matrixTable .positive{color:#006b36;font-weight:400}
+.matrixTable .negative{color:#b00020;font-weight:400}
+.matrixTable .matrixTotal,.matrixTable tfoot .positive,.matrixTable tfoot .negative{font-weight:700}
+.matrixTable .matrixTotal.positive{color:#006b36}
+.matrixTable .matrixTotal.negative{color:#b00020}
+.matrixTable .matrixName{font-size:13px;font-weight:400}
+.matrixTable .matrixSku{font-size:11px;font-weight:400;color:#64748b}
+
+.balanceMetric{display:grid;gap:2px;text-align:center;min-width:48px}
+.balanceMetric small{font-size:10px;font-weight:600;color:#526176}

@@ -40,5 +40,6 @@ test('product trend query aggregates top SKU by WIB day and size', async () => {
     assert.deepEqual(sizes.series.map(series => [series.label, series.values]), [
       ['L', [1, 0]], ['M', [2, 3]]
     ])
+    assert.deepEqual(sizes.series.map(series => Math.round(series.sharePercent * 10) / 10), [16.7, 83.3])
   } finally { await db.close() }
 })

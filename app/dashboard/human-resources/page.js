@@ -382,7 +382,6 @@ export default async function HumanResourcesPage() {
             peopleRows={peopleRows}
             publicHolidayRows={publicHolidayRows}
             holidayMissing={holidayMissing}
-            canCreatePublicRequest={hasPermission(permissions, 'hrga.public_request_links.edit', isAdmin)}
           />
         </div>
 

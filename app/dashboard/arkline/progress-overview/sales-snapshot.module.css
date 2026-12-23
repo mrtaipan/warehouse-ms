@@ -20,6 +20,10 @@
 .chartSummary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 8px 0 10px; }
 .chartSummary strong { color: #0f172a; font-size: 28px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1; }
 .chartSummary span { color: #64748b; font-size: 12px; }
+.productSummary { gap: 8px 16px; }
+.productSummaryMetric { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+.productSummaryGmv { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+.productSummaryContext { min-width: 0; }
 .chartViewport { position: relative; width: 100%; min-height: 320px; overflow-x: auto; overflow-y: hidden; }
 .chartViewport svg { display: block; max-width: none; }
 .chartGrid { stroke: #e7edf3; stroke-width: 1; }
@@ -58,8 +62,10 @@
 .rankingTable .rankingProcurement td:first-child { border-left: 3px solid #91a8bd; }
 .rankingTable .rankingProcurement td:nth-child(2) { padding-left: 36px; }
 .rankingTable .rankingNested { background: #fff; }
-.rankingTable .rankingNested td:nth-child(2) { padding-left: 64px; }
+.rankingTable .rankingNested td:nth-child(2) { padding-left: 100px; }
 .rankingIndex { width: 28px; color: #94a3b8; font-variant-numeric: tabular-nums; }
+.rankingGroupContent { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rankingGroupContent .rankingExpand { flex: none; }
 .rankingExpand { display: grid; width: 28px; height: 28px; padding: 0; place-items: center; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #111827; font: inherit; font-size: 15px; font-weight: 850; line-height: 1; cursor: pointer; }
 .rankingExpand:hover { border-color: #94a3b8; background: #f8fafc; }
 .rankingExpand:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
@@ -75,6 +81,29 @@
 .rankingNumber { font-weight: 700; }
 .rankingNumberMuted { color: #64748b; }
 .rankingNote { margin: 10px 0 0; color: #64748b; font-size: 11px; line-height: 1.5; }
+.pareto { min-width: 0; }
+.paretoSummary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 12px; color: #475569; font-size: 12px; }
+.paretoSummary strong { color: #0f172a; font-size: 17px; font-variant-numeric: tabular-nums; }
+.paretoSummary strong span { color: #475569; font-size: 12px; font-weight: 600; }
+.paretoSearch { margin: 0 0 10px; color: #64748b; font-size: 11px; }
+.paretoViewport { max-width: 100%; overflow-x: auto; overflow-y: hidden; border: 1px solid #e7edf3; border-radius: 8px; }
+.paretoViewport svg { display: block; max-width: none; }
+.paretoBar { fill: #6f87a5; transition: fill .15s ease, opacity .15s ease; }
+.paretoBarActive { fill: #0f766e; }
+.paretoMuted { opacity: .22; }
+.paretoLine { fill: none; stroke: #0f766e; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.paretoThreshold { stroke: #9b6a34; stroke-width: 1.5; stroke-dasharray: 5 5; pointer-events: none; }
+.paretoThresholdVertical { stroke: #9b6a34; stroke-width: 1; stroke-dasharray: 3 5; opacity: .7; pointer-events: none; }
+.paretoThresholdPoint { fill: #fff; stroke: #9b6a34; stroke-width: 2.5; pointer-events: none; }
+.paretoPoint { fill: #fff; stroke: #0f766e; stroke-width: 2.5; pointer-events: none; }
+.paretoDetail { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; min-height: 34px; padding: 12px 0 4px; border-bottom: 1px solid #e7edf3; color: #475569; font-size: 12px; font-variant-numeric: tabular-nums; }
+.paretoDetail strong { min-width: 0; color: #0f172a; overflow-wrap: anywhere; }
+.paretoRank { color: #64748b; font-weight: 700; }
+.paretoLegend { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; color: #64748b; font-size: 11px; }
+.paretoLegend span { display: inline-flex; align-items: center; gap: 6px; }
+.paretoLegend i { display: inline-block; width: 14px; height: 0; border-top: 3px solid #0f766e; }
+.paretoLegend .paretoLegendBar { height: 8px; border: 0; background: #6f87a5; }
+.paretoLegend .paretoLegendThreshold { border-top: 2px dashed #9b6a34; }
 .productTrend { min-width: 0; }
 .productTrend .chartViewport svg { cursor: crosshair; touch-action: pan-y; }
 .productTrend .chartAxis { fill: #64748b; font-size: 12px; font-weight: 600; }
@@ -83,6 +112,7 @@
 .productTrendTooltipRow > span { display: inline-flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .productTrendTooltipRow i { width: 8px; height: 8px; flex: none; border-radius: 50%; }
 .productTrendTooltipRow b { color: #0f172a; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.productTrendTooltipRow b small { color: #64748b; font-size: 11px; font-weight: 600; }
 .productTrendLineShadow { filter: drop-shadow(0 2px 3px rgb(15 23 42 / 16%)); opacity: .3; }
 .productTrendWeekBoundary { stroke: #8b78b7; stroke-width: 1.5; stroke-dasharray: 5 6; opacity: .6; pointer-events: none; }
 .productTrendWeekLegend { display: inline-flex; align-items: center; gap: 8px; color: #64748b; }
@@ -99,6 +129,7 @@
 .productTrendLegendActive { border-color: #cbd5e1; background: #f8fafc; color: #0f172a; font-weight: 700; }
 .productTrendLegendMuted { opacity: .55; }
 .productTrendLegend i { width: 12px; height: 3px; border-radius: 2px; }
+.productTrendLegendShare { color: #64748b; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sizePanel { align-self: start; min-width: 0; padding: 18px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; }
 .sizePanel > p { margin: 0; color: #64748b; font-size: 13px; }
 .sizeHeading { display: grid; gap: 4px; padding-bottom: 14px; border-bottom: 1px solid #e2e8f0; }
@@ -175,6 +206,8 @@
   .rankingLayout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
 }
 @media (max-width: 600px) {
+  .paretoDetail { gap: 4px 8px; }
+  .paretoDetail strong { flex-basis: calc(100% - 42px); }
   .chartCard { padding: 16px; }
   .viewPicker { justify-items: stretch; }
   .viewPicker select { width: 100%; }
