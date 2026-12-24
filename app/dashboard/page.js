@@ -952,8 +952,7 @@ export default async function DashboardPage({ searchParams }) {
     : null
   const stockOpnameAnnouncements = stockOpnameResult && !stockOpnameResult.error
     ? (stockOpnameResult.data || [])
-        .filter((item) => ['IN_PROGRESS', 'REVIEW'].includes(item.status)
-          || (item.status === 'POSTED' && item.posted_at && getJakartaTodayDateString(new Date(item.posted_at)) === todayDate))
+        .filter((item) => ['IN_PROGRESS', 'REVIEW'].includes(item.status))
         .map((item) => ({
           id: `stock-opname-${item.id}`,
           title: `Arkline SO-${String(item.id).padStart(5, '0')} · ${item.scope}`,
