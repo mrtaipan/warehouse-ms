@@ -2559,7 +2559,39 @@ export default function StorageOverviewPage() {
     })
   }, [storageQueueRows])
 
-  const filteredRows = storageRows.filter((entry) => {
+  const currentStockRows = useMemo(() => {
+    const queueRows = storageQueueRows
+      .filter((row) => row.package_type === 'ARKLINE_PO_RECEIPT' && Number(row.qty || 0) > 0)
+      .map((row) => {
+        const sku = String(row.source_variant_code || '').trim()
+        const identity = getSkuDirectoryIdentity(sku, brandRows, categoryRows)
+        const categoryId = row.category_id || identity.categoryId || null
+        return {
+          id: row.id,
+          rack_location_id: 'arkline-po-storage-queue',
+          sku_id: sku,
+          source_variant_code: sku,
+          item_name: row.pl_name || sku,
+          size: row.size_label,
+          qty: Number(row.qty || 0),
+          brand_code: 'ARKLINE',
+          category_id: categoryId,
+          category: categoryById.get(Number(categoryId || 0)) || null,
+          isStorageQueue: true,
+          location: {
+            location_type: 'STORAGE_QUEUE',
+            location_id: 'ARKLINE',
+            location_code: '',
+            sub_location: '',
+            location_name: 'Storage Queue',
+            group_code: 'ARKLINE',
+          },
+        }
+      })
+    return [...storageRows, ...queueRows]
+  }, [storageRows, storageQueueRows, brandRows, categoryRows, categoryById])
+
+  const filteredRows = currentStockRows.filter((entry) => {
     const location = entry.location
     const normalizedProductSearch = normalizeFilterValue(productSearch)
     const normalizedLocationType = normalizeFilterValue(location.location_type)
@@ -2580,7 +2612,8 @@ export default function StorageOverviewPage() {
 
     if (
       filters.locationType &&
-      normalizedLocationType !== normalizeFilterValue(filters.locationType)
+      normalizedLocationType !== normalizeFilterValue(filters.locationType) &&
+      !(entry.isStorageQueue && normalizeFilterValue(filters.locationType) === 'PALLET')
     ) {
       return false
     }
@@ -3042,7 +3075,8 @@ export default function StorageOverviewPage() {
     () => new Set(selectedTemporarySourceIds.map((id) => String(id))),
     [selectedTemporarySourceIds]
   )
-  const visibleTemporarySourceIds = visibleStockRows.flatMap((entry) => entry.sourceRowIds || [String(entry.id)])
+  const visibleTemporarySourceIds = visibleStockRows.filter((entry) => !entry.isStorageQueue)
+    .flatMap((entry) => entry.sourceRowIds || [String(entry.id)])
   const allVisibleTemporarySourcesSelected =
     visibleTemporarySourceIds.length > 0 &&
     visibleTemporarySourceIds.every((id) => selectedTemporarySourceIdSet.has(id))
@@ -3072,7 +3106,8 @@ export default function StorageOverviewPage() {
   )
   const canCategorizeSelectedStockGroup = selectedCategoryRows.length > 0 &&
     new Set(selectedCategoryRows.map((entry) => getLocationStorageGroup(entry.location))).size === 1
-  const visibleCategoryRowIds = visibleStockRows.flatMap((entry) => entry.sourceRowIds || [String(entry.id)])
+  const visibleCategoryRowIds = visibleStockRows.filter((entry) => !entry.isStorageQueue)
+    .flatMap((entry) => entry.sourceRowIds || [String(entry.id)])
   const allVisibleCategoryRowsSelected =
     canCategorizeStorageItem &&
     visibleCategoryRowIds.length > 0 &&
@@ -6501,6 +6536,7 @@ export default function StorageOverviewPage() {
   }
 
   function getLocationLabel(location) {
+    if (location.location_type === 'STORAGE_QUEUE') return 'Storage Queue / Arkline'
     return `${location.location_type} / ${location.location_id} / ${location.location_code} / ${location.sub_location}`
   }
 
@@ -7798,13 +7834,13 @@ export default function StorageOverviewPage() {
                     <tr key={entry.aggregateKey || entry.id}>
                         {canSelectCurrentStockRows ? (
                           <td style={{ ...styles.td, ...styles.selectTd }}>
-                            <input
+                            {!entry.isStorageQueue ? <input
                               type="checkbox"
                               checked={allGroupRowsSelected}
                               onChange={(event) => toggleStorageDisplayGroupSelection(entry, event.target.checked)}
                               style={styles.rowCheckbox}
                               aria-label={`Select ${getStorageItemDisplayName(entry)}`}
-                            />
+                            /> : null}
                           </td>
                         ) : null}
                         <td style={styles.td}>{getLocationLabel(entry.location)}</td>
@@ -7819,7 +7855,7 @@ export default function StorageOverviewPage() {
                         {canShowStorageLocationActions ? (
                           <td style={{ ...styles.td, ...styles.actionTd }}>
                             <div style={styles.actionGroup}>
-                                {canEditStorageItem && (getLocationStorageGroup(entry.location) !== 'ARKLINE' || storageAccess.isAdmin) ? (
+                                {!entry.isStorageQueue && canEditStorageItem && (getLocationStorageGroup(entry.location) !== 'ARKLINE' || storageAccess.isAdmin) ? (
                                   <button
                                     type="button"
                                     onClick={() => openEditModal(entry)}
@@ -7833,7 +7869,7 @@ export default function StorageOverviewPage() {
                                     </svg>
                                   </button>
                                 ) : null}
-                                {canTakeStorageItem && getLocationStorageGroup(entry.location) !== 'ARKLINE' ? (
+                                {!entry.isStorageQueue && canTakeStorageItem && getLocationStorageGroup(entry.location) !== 'ARKLINE' ? (
                                   <button
                                     type="button"
                                     onClick={() => openTakeModal(entry)}
