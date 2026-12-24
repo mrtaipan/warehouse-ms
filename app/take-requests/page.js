@@ -13,6 +13,7 @@ export default async function TakeRequestsPage() {
     redirect('/login?next=/take-requests')
   }
 
-  const { isAdmin } = await loadAccessContext(supabase, user, 'role')
-  return <TakeRequestsMobile currentUserId={user.id} isAdmin={isAdmin} />
+  const { isAdmin, role } = await loadAccessContext(supabase, user, 'role')
+  const canManageReorder = isAdmin || role === 'warehouse_leader'
+  return <TakeRequestsMobile currentUserId={user.id} isAdmin={isAdmin} canManageReorder={canManageReorder} />
 }

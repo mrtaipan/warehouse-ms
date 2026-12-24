@@ -178,6 +178,7 @@ async function fetchSourceOptions(row) {
     }))
 
   const wmsOptions = Array.from(new Map(rawOptions.map((item) => [String(item.storageId), item])).values())
+  if (row.destination_area === 'SHELVING_REFILL') return wmsOptions
   if (row.birthday_gift_request_id || normalizeRequestSource(row.source_type) !== 'ARKLINE' || wmsOptions.length > 0) return wmsOptions
 
   const { data: rejectRows, error: rejectError } = await supabase.rpc('list_arkline_restock_reject_sources', { p_request_id: row.id })
@@ -295,7 +296,7 @@ async function getCurrentUserEmail() {
   return user?.email || null
 }
 
-export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
+export default function TakeRequestsMobile({ currentUserId, isAdmin, canManageReorder }) {
   const [requests, setRequests] = useState([])
   const [loanRecommendations, setLoanRecommendations] = useState({})
   const loanOptionsCache = useRef(new Map())
@@ -312,6 +313,12 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
   const [rejectReleaseDestination, setRejectReleaseDestination] = useState('')
   const [loadingSourceOptions, setLoadingSourceOptions] = useState(false)
   const [sourceFilter, setSourceFilter] = useState('all')
+  const [reorderSettingsOpen, setReorderSettingsOpen] = useState(false)
+  const [reorderSettings, setReorderSettings] = useState([])
+  const [reorderSearch, setReorderSearch] = useState('')
+  const [reorderLoading, setReorderLoading] = useState(false)
+  const [reorderSaving, setReorderSaving] = useState(false)
+  const [reorderError, setReorderError] = useState('')
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const requestSourceCounts = useMemo(() => getRequestSourceCounts(requests), [requests])
@@ -352,7 +359,19 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
         loanLoadError = `Product Loans could not load: ${loanError.message || 'Please refresh.'}`
       }
       const restockRows = await refreshMissingRequestLocations(rows)
-      setRequests([...restockRows.map((row) => ({ ...row, requestKind: 'RESTOCK' })), ...loanTasks]
+      const { data: refillTasks, error: refillError } = await supabase.rpc('list_arkline_shelving_refill_tasks')
+      if (refillError) throw refillError
+      const mappedRefillTasks = (refillTasks || []).map((task) => ({
+        ...task,
+        requestKind: 'SHELVING_REFILL',
+        requester_name: 'Shelving Refill',
+        search_term: task.sku_id,
+        source_type: 'ARKLINE',
+        destination_area: 'SHELVING_REFILL',
+        take_from: 'Choose an Arkline pallet source',
+        qty: 0,
+      }))
+      setRequests([...restockRows.map((row) => ({ ...row, requestKind: 'RESTOCK' })), ...loanTasks, ...mappedRefillTasks]
         .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))))
       setError(loanLoadError)
     } catch (loadError) {
@@ -363,6 +382,48 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
       }
     }
   }, [currentUserId, isAdmin])
+
+  const openReorderSettings = useCallback(async () => {
+    setReorderSettingsOpen(true)
+    setReorderLoading(true)
+    setReorderError('')
+    const { data, error: loadError } = await supabase
+      .from('arkline_shelving_reorder_points')
+      .select('id,sku_id,size,reorder_point,outbound_30d_qty,calculation_method')
+      .order('sku_id')
+      .order('size')
+    if (loadError) setReorderError(loadError.message || 'Could not load Arkline shelving reorder points.')
+    else setReorderSettings((data || []).map((row) => ({ ...row, draftPoint: String(row.reorder_point) })))
+    setReorderLoading(false)
+  }, [])
+
+  const saveReorderSettings = useCallback(async () => {
+    const changedRows = reorderSettings.filter((row) => Number(row.draftPoint) !== Number(row.reorder_point))
+    if (changedRows.some((row) => !Number.isInteger(Number(row.draftPoint)) || Number(row.draftPoint) < 1)) {
+      setReorderError('Reorder point must be a whole number greater than zero.')
+      return
+    }
+    setReorderSaving(true)
+    setReorderError('')
+    try {
+      const { error: updateError } = await supabase.rpc('save_arkline_shelving_reorder_points', {
+        p_points: changedRows.map((row) => ({ id: row.id, reorder_point: Number(row.draftPoint) })),
+      })
+      if (updateError) throw updateError
+      setReorderSettings((rows) => rows.map((row) => ({ ...row, reorder_point: Number(row.draftPoint) })))
+      setSuccess(changedRows.length ? `${changedRows.length} reorder point(s) saved.` : 'No reorder point changes to save.')
+      setReorderSettingsOpen(false)
+    } catch (saveError) {
+      setReorderError(saveError.message || 'Could not save reorder points.')
+    } finally {
+      setReorderSaving(false)
+    }
+  }, [reorderSettings])
+
+  const filteredReorderSettings = useMemo(() => {
+    const term = normalizeText(reorderSearch)
+    return reorderSettings.filter((row) => !term || `${row.sku_id} ${row.size}`.includes(term))
+  }, [reorderSearch, reorderSettings])
 
   useEffect(() => {
     async function initializePage() {
@@ -393,7 +454,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
 
   async function openCompleteModal(row) {
     setSelectedRequest(row)
-    setActualQty(String(row.qty || ''))
+    setActualQty(row.requestKind === 'SHELVING_REFILL' ? '' : String(row.qty || ''))
     setSourceOptions([])
     setSelectedSourceValue(row.birthday_gift_request_id || row.requestKind === 'LOAN' || row.destination_area === 'RETUR_KEEPING' || normalizeRequestSource(row.source_type) === 'ARKLINE' ? '' : 'unrecorded')
     setManualLoanSource('')
@@ -491,6 +552,31 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
         closeCompleteModal()
       } catch (completeError) {
         setError(completeError.message || 'Could not complete the Birthday Gift pick.')
+      } finally {
+        setCompletingId('')
+      }
+      return
+    }
+
+    if (selectedRequest.requestKind === 'SHELVING_REFILL') {
+      const source = sourceOptions.find((option) => String(option.storageId) === selectedSourceValue)
+      if (!source || fulfilledQty > source.qty) {
+        setError('Choose an Arkline pallet with enough available stock.')
+        setCompletingId('')
+        return
+      }
+      try {
+        const { error: refillError } = await supabase.rpc('complete_arkline_shelving_refill', {
+          p_task_id: selectedRequest.id,
+          p_source_storage_id: source.storageId,
+          p_qty: fulfilledQty,
+        })
+        if (refillError) throw refillError
+        await refreshRequests(false)
+        closeCompleteModal()
+        setSuccess(`${fulfilledQty} pcs moved from pallet to Arkline shelving.`)
+      } catch (refillError) {
+        setError(refillError.message || 'Could not complete the shelving refill.')
       } finally {
         setCompletingId('')
       }
@@ -761,14 +847,21 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
               <strong style={styles.summaryValue}>{requestSourceCounts[sourceFilter] || 0}</strong>
             </div>
 
-            <button
-              type="button"
-              onClick={() => refreshRequests(true)}
-              style={styles.secondaryButton}
-              disabled={refreshing}
-            >
-              {refreshing ? 'Refreshing...' : 'Refresh'}
-            </button>
+            <div style={styles.summaryActions}>
+              <button
+                type="button"
+                onClick={() => refreshRequests(true)}
+                style={styles.secondaryButton}
+                disabled={refreshing}
+              >
+                {refreshing ? 'Refreshing...' : 'Refresh'}
+              </button>
+              {sourceFilter === 'ARKLINE' && canManageReorder ? (
+                <button type="button" onClick={openReorderSettings} style={styles.secondaryButton}>
+                  Reorder Points
+                </button>
+              ) : null}
+            </div>
           </div>
           <div style={styles.requestFilterGrid} aria-label="Stock replenishment source filter">
             {REQUEST_FILTER_OPTIONS.map((option) => {
@@ -810,7 +903,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
                 {row.requestKind === 'LOAN' ? <span style={styles.loanBadge}>Product Loan · {row.loanNumber}</span> : null}
                 <div style={styles.ownerCard}>
                   <span style={styles.ownerLabel}>For</span>
-                  <strong style={styles.ownerValue}>{getRequestForLabel(row)}</strong>
+                  <strong style={styles.ownerValue}>{row.requestKind === 'SHELVING_REFILL' ? 'Shelving Refill' : getRequestForLabel(row)}</strong>
                   <span style={styles.timeText}>{new Date(row.created_at).toLocaleString('id-ID')}</span>
                 </div>
 
@@ -829,7 +922,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
 
                   <div style={styles.requestCell}>
                     <span style={styles.requestLabel}>Qty</span>
-                    <strong style={styles.requestValue}>{row.qty}</strong>
+                    <strong style={styles.requestValue}>{row.requestKind === 'SHELVING_REFILL' ? `Reorder ${row.reorder_point} pcs · current shelf ${row.current_shelf_qty} pcs` : row.qty}</strong>
                   </div>
                 </div>
 
@@ -839,7 +932,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
                     ? loanRecommendations[row.id]?.error || (loanRecommendations[row.id]?.option
                       ? `${loanRecommendations[row.id].option.label} (${loanRecommendations[row.id].option.qty} pcs) · recommended`
                       : loanRecommendations[row.id] ? 'No matching WMS in stock & reject storage' : 'Open Issue to view sources')
-                    : formatTakeFromLabel(row.take_from)}</strong>
+                    : row.requestKind === 'SHELVING_REFILL' ? 'Choose an Arkline pallet source' : formatTakeFromLabel(row.take_from)}</strong>
                 </div>
 
                 {row.note ? (
@@ -855,7 +948,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
                   style={styles.completeButton}
                   disabled={completingId === row.id}
                 >
-                  {completingId === row.id ? 'Processing...' : row.requestKind === 'LOAN' ? 'Issue' : 'Complete'}
+                  {completingId === row.id ? 'Processing...' : row.requestKind === 'LOAN' ? 'Issue' : row.requestKind === 'SHELVING_REFILL' ? 'Refill' : 'Complete'}
                 </button>
               </div>
             ))}
@@ -866,7 +959,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
           <div style={styles.modalOverlay}>
             <div style={styles.modalCard}>
               <div style={styles.modalHeader}>
-                <h2 style={styles.modalTitle}>{selectedRequest.requestKind === 'LOAN' ? 'Issue Loan Item' : 'Complete Request'}</h2>
+                <h2 style={styles.modalTitle}>{selectedRequest.requestKind === 'LOAN' ? 'Issue Loan Item' : selectedRequest.requestKind === 'SHELVING_REFILL' ? 'Shelving Refill' : 'Complete Request'}</h2>
                 <button type="button" onClick={closeCompleteModal} style={styles.modalCloseButton} aria-label="Close request" title="Close request" disabled={completingId === selectedRequest.id}>
                   ×
                 </button>
@@ -884,11 +977,13 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
               <p style={styles.modalText}>
                 <strong>Size:</strong> {selectedRequest.size || '-'}
               </p>
+              {selectedRequest.requestKind === 'SHELVING_REFILL' ? (
+                <p style={styles.modalText}><strong>Current shelving qty:</strong> {selectedRequest.current_shelf_qty} pcs · <strong>Reorder point:</strong> {selectedRequest.reorder_point} pcs. Enter the actual quantity to move from this source.</p>
+              ) : (
+                <p style={styles.modalText}><strong>Request Qty:</strong> {requestedQtyForDisplay(selectedRequest)}</p>
+              )}
               <p style={styles.modalText}>
-                <strong>Request Qty:</strong> {requestedQtyForDisplay(selectedRequest)}
-              </p>
-              <p style={styles.modalText}>
-                <strong>Registered Location:</strong> {selectedRequest.requestKind === 'LOAN' ? loanRecommendations[selectedRequest.id]?.option?.label || 'Choose a source below' : formatTakeFromLabel(selectedRequest.take_from)}
+                <strong>Registered Location:</strong> {selectedRequest.requestKind === 'LOAN' ? loanRecommendations[selectedRequest.id]?.option?.label || 'Choose a source below' : selectedRequest.requestKind === 'SHELVING_REFILL' ? 'Choose a Pallet / pallet-treated shelf below' : formatTakeFromLabel(selectedRequest.take_from)}
               </p>
               {selectedRequest.note ? (
                 <div style={styles.modalNoteBox}>
@@ -954,7 +1049,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
                 </div>
 
                 <div style={styles.requestCell}>
-                  <label style={styles.requestLabel}>{selectedRequest.requestKind === 'LOAN' ? 'Issue Qty' : 'Actual Take Qty'}</label>
+                  <label style={styles.requestLabel}>{selectedRequest.requestKind === 'LOAN' ? 'Issue Qty' : selectedRequest.requestKind === 'SHELVING_REFILL' ? 'Refill Qty' : 'Actual Take Qty'}</label>
                   <input
                     value={actualQty}
                     onChange={(event) => setActualQty(event.target.value.replace(/\D/g, ''))}
@@ -987,6 +1082,38 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin }) {
                 </div>
               </form>
             </div>
+          </div>
+        ) : null}
+        {reorderSettingsOpen ? (
+          <div style={styles.modalOverlay} onMouseDown={(event) => { if (event.target === event.currentTarget && !reorderSaving) setReorderSettingsOpen(false) }}>
+            <section style={styles.reorderModal} role="dialog" aria-modal="true" aria-labelledby="reorder-settings-title">
+              <header style={styles.modalHeader}>
+                <div>
+                  <p style={styles.reorderEyebrow}>ARKLINE · SHELVING REFILL</p>
+                  <h2 id="reorder-settings-title" style={styles.modalTitle}>Shelving Reorder Points</h2>
+                </div>
+                <button type="button" onClick={() => setReorderSettingsOpen(false)} style={styles.modalCloseButton} aria-label="Close reorder point settings" disabled={reorderSaving}>×</button>
+              </header>
+              <input value={reorderSearch} onChange={(event) => setReorderSearch(event.target.value)} placeholder="Search SKU or size" aria-label="Search SKU or size" style={styles.reorderSearch} />
+              {reorderError ? <p style={styles.reorderError} role="alert">{reorderError}</p> : null}
+              <div style={styles.reorderTableWrap}>
+                {reorderLoading ? <p style={styles.reorderEmpty}>Loading reorder points...</p> : filteredReorderSettings.length ? (
+                  <table style={styles.reorderTable}>
+                    <thead><tr>{['SKU', 'Size', 'Sales 30d', 'Reorder at'].map((label) => <th key={label} style={styles.reorderTh}>{label}</th>)}</tr></thead>
+                    <tbody>{filteredReorderSettings.map((row) => (
+                      <tr key={row.id}>
+                        <td style={styles.reorderTd}>{row.sku_id}</td><td style={styles.reorderTd}>{row.size || '-'}</td><td style={styles.reorderTd}>{row.outbound_30d_qty}</td>
+                        <td style={styles.reorderTd}><input type="number" min="1" step="1" inputMode="numeric" value={row.draftPoint} onChange={(event) => setReorderSettings((rows) => rows.map((item) => item.id === row.id ? { ...item, draftPoint: event.target.value } : item))} aria-label={`Reorder point for ${row.sku_id} size ${row.size || 'blank'}`} style={styles.reorderPointInput} /></td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                ) : <p style={styles.reorderEmpty}>No matching SKU or size.</p>}
+              </div>
+              <footer style={styles.reorderActions}>
+                <span>{filteredReorderSettings.length} SKU-size rows</span>
+                <div style={styles.reorderActionButtons}><button type="button" onClick={() => setReorderSettingsOpen(false)} style={styles.reorderCancelButton} disabled={reorderSaving}>Cancel</button><button type="button" onClick={saveReorderSettings} style={styles.reorderSaveButton} disabled={reorderSaving || reorderLoading}>{reorderSaving ? 'Saving...' : 'Save changes'}</button></div>
+              </footer>
+            </section>
           </div>
         ) : null}
       </div>
@@ -1071,6 +1198,13 @@ const styles = {
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: '12px',
+    flexWrap: 'wrap',
+  },
+  summaryActions: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    flexWrap: 'wrap',
   },
   summaryLabel: {
     fontSize: '11px',
@@ -1410,6 +1544,130 @@ const styles = {
     color: '#fff',
     fontSize: '24px',
     fontWeight: '700',
+    cursor: 'pointer',
+  },
+  reorderModal: {
+    width: 'min(100%, 760px)',
+    maxHeight: 'min(88dvh, 820px)',
+    boxSizing: 'border-box',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '14px',
+    padding: '22px',
+    borderRadius: '12px',
+    background: '#fff',
+    boxShadow: '0 24px 70px rgba(15, 23, 42, 0.24)',
+    overflow: 'hidden',
+  },
+  reorderEyebrow: {
+    margin: '0 0 5px',
+    color: '#667085',
+    fontSize: '11px',
+    fontWeight: '700',
+    letterSpacing: '0.08em',
+  },
+  reorderHelp: {
+    margin: 0,
+    color: '#667085',
+    fontSize: '14px',
+    lineHeight: 1.5,
+  },
+  reorderSearch: {
+    width: '100%',
+    height: '48px',
+    boxSizing: 'border-box',
+    border: '1px solid #d0d5dd',
+    borderRadius: '8px',
+    padding: '0 14px',
+    color: '#101828',
+    fontSize: '15px',
+    outline: 'none',
+  },
+  reorderTableWrap: {
+    minHeight: '150px',
+    overflow: 'auto',
+    border: '1px solid #eaecf0',
+    borderRadius: '8px',
+  },
+  reorderTable: {
+    width: '100%',
+    minWidth: '520px',
+    borderCollapse: 'collapse',
+    textAlign: 'left',
+    fontSize: '13px',
+    color: '#101828',
+  },
+  reorderPointInput: {
+    width: '92px',
+    height: '36px',
+    boxSizing: 'border-box',
+    border: '1px solid #d0d5dd',
+    borderRadius: '7px',
+    padding: '0 9px',
+    color: '#101828',
+    fontSize: '14px',
+  },
+  reorderTh: {
+    position: 'sticky',
+    top: 0,
+    padding: '11px 12px',
+    borderBottom: '1px solid #d0d5dd',
+    background: '#f2f4f7',
+    color: '#344054',
+    fontSize: '12px',
+    fontWeight: '700',
+    textAlign: 'left',
+    whiteSpace: 'nowrap',
+  },
+  reorderTd: {
+    padding: '8px 12px',
+    borderBottom: '1px solid #eaecf0',
+    whiteSpace: 'nowrap',
+  },
+  reorderEmpty: {
+    margin: 0,
+    padding: '22px',
+    color: '#667085',
+    fontSize: '14px',
+  },
+  reorderError: {
+    margin: 0,
+    color: '#b42318',
+    fontSize: '13px',
+    lineHeight: 1.45,
+  },
+  reorderActions: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '12px',
+    color: '#667085',
+    fontSize: '12px',
+  },
+  reorderActionButtons: {
+    display: 'flex',
+    gap: '8px',
+  },
+  reorderCancelButton: {
+    height: '40px',
+    padding: '0 14px',
+    border: '1px solid #d0d5dd',
+    borderRadius: '8px',
+    background: '#fff',
+    color: '#344054',
+    fontSize: '14px',
+    fontWeight: '600',
+    cursor: 'pointer',
+  },
+  reorderSaveButton: {
+    height: '40px',
+    padding: '0 16px',
+    border: '1px solid #111827',
+    borderRadius: '8px',
+    background: '#111827',
+    color: '#fff',
+    fontSize: '14px',
+    fontWeight: '600',
     cursor: 'pointer',
   },
 }
