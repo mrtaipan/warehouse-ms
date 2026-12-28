@@ -140,6 +140,7 @@ function buildLeaveItem(row, publicHolidayRows, peopleRows) {
     primaryDate: formatDateValue(row.start_date),
     secondaryDate: formatDateValue(row.end_date),
     dateLabel: `${formatDateValue(row.start_date)} - ${formatDateValue(row.end_date)}${dayLabel}${balanceLabel}`,
+    workingDays,
     note: row.reason || '-',
     status: row.status || 'SUBMITTED',
     submittedAt: row.submitted_at || row.created_at || '',
@@ -164,6 +165,32 @@ function buildBirthdayItem(row) {
 }
 
 function CombinedRequestTableModal({ rows, onClose }) {
+  const [typeFilter, setTypeFilter] = useState('ALL')
+  const [personQuery, setPersonQuery] = useState('')
+  const personOptions = useMemo(() => {
+    const names = new Map()
+    for (const row of rows) {
+      const name = String(row.name || '').trim()
+      if (name && name !== '-') names.set(name.toLocaleLowerCase(), name)
+    }
+    return [...names.values()].sort((a, b) => a.localeCompare(b))
+  }, [rows])
+  const filteredRows = useMemo(() => {
+    const query = personQuery.trim().toLocaleLowerCase()
+    return rows.filter((row) =>
+      (typeFilter === 'ALL' || row.type === typeFilter) &&
+      (!query || String(row.name || '').toLocaleLowerCase().includes(query))
+    )
+  }, [rows, typeFilter, personQuery])
+  const leaveStatusCounts = filteredRows.reduce((counts, row) => {
+    const status = String(row.status || '').toUpperCase()
+    if (row.type === 'LEAVE' && status in counts) {
+      counts[status] += 1
+      if (status === 'APPROVED') counts.approvedDays += Number(row.workingDays || 0)
+    }
+    return counts
+  }, { APPROVED: 0, REJECTED: 0, SUBMITTED: 0, approvedDays: 0 })
+
   return (
     <div
       style={{
@@ -201,12 +228,51 @@ function CombinedRequestTableModal({ rows, onClose }) {
           </button>
         </div>
 
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'end', gap: '12px' }}>
+          <label style={{ display: 'flex', flex: '1 1 180px', flexDirection: 'column', gap: '6px', color: '#475569', fontSize: '12px', fontWeight: 700 }}>
+            Request type
+            <select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} style={{ minHeight: '40px', width: '100%', border: '1px solid #cbd5e1', borderRadius: '10px', background: '#ffffff', padding: '0 12px', color: '#0f172a', fontSize: '14px' }}>
+              <option value="ALL">All requests</option>
+              <option value="LEAVE">Leave</option>
+              <option value="BIRTHDAY">Birthday gift</option>
+            </select>
+          </label>
+          <label style={{ display: 'flex', flex: '2 1 240px', flexDirection: 'column', gap: '6px', color: '#475569', fontSize: '12px', fontWeight: 700 }}>
+            Person
+            <input type="search" list="leave-birthday-person-options" value={personQuery} onChange={(event) => setPersonQuery(event.target.value)} placeholder="Search by name" style={{ minHeight: '40px', width: '100%', border: '1px solid #cbd5e1', borderRadius: '10px', background: '#ffffff', padding: '0 12px', color: '#0f172a', fontSize: '14px' }} />
+            <datalist id="leave-birthday-person-options">
+              {personOptions.map((name) => <option key={name} value={name} />)}
+            </datalist>
+          </label>
+          <span style={{ paddingBottom: '12px', color: '#64748b', fontSize: '12px', whiteSpace: 'nowrap' }} aria-live="polite">
+            {filteredRows.length} of {rows.length} requests
+          </span>
+        </div>
+
+        {typeFilter === 'LEAVE' ? (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '12px' }} aria-label="Leave request status summary">
+            {[
+              { status: 'APPROVED', label: 'Approved', color: '#166534' },
+              { status: 'REJECTED', label: 'Rejected', color: '#b91c1c' },
+              { status: 'SUBMITTED', label: 'Submitted', color: '#1d4ed8' },
+              { status: 'approvedDays', label: 'Approved leave days', color: '#166534' },
+            ].map(({ status, label, color }) => (
+              <div key={status} style={{ minWidth: 0, border: '1px solid #e2e8f0', borderRadius: '12px', background: '#f8fafc', padding: '12px' }}>
+                <div style={{ color: '#64748b', fontSize: '11px', fontWeight: 700 }}>{label}</div>
+                <strong style={{ display: 'block', marginTop: '4px', color, fontSize: '20px', lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' }}>{status === 'approvedDays' ? `${leaveStatusCounts[status]} day${leaveStatusCounts[status] === 1 ? '' : 's'}` : leaveStatusCounts[status]}</strong>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
         {!rows.length ? (
           <div className={styles.emptyState}>No request data found.</div>
+        ) : !filteredRows.length ? (
+          <div className={styles.emptyState} style={{ flex: '1 1 auto' }}>No requests match these filters.</div>
         ) : (
           <div style={{ border: '1px solid #e2e8f0', borderRadius: '16px', overflow: 'hidden', flex: '1 1 auto', minHeight: 0, display: 'flex' }}>
             <div style={{ flex: '1 1 auto', minHeight: 0, overflow: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' }}>
+            <table style={{ width: '100%', minWidth: '980px', borderCollapse: 'collapse', tableLayout: 'fixed' }}>
               <colgroup>
                 <col style={{ width: '120px' }} />
                 <col style={{ width: '300px' }} />
@@ -234,8 +300,8 @@ function CombinedRequestTableModal({ rows, onClose }) {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row, index) => (
-                  <tr key={`${row.id}-${index}`} style={{ borderTop: '1px solid #e2e8f0' }}>
+                {filteredRows.map((row) => (
+                  <tr key={row.id} style={{ borderTop: '1px solid #e2e8f0' }}>
                     <td style={{ padding: '13px 14px', verticalAlign: 'top' }}>
                       <TypePill value={row.type} />
                     </td>
