@@ -1013,7 +1013,10 @@ async function fetchAllStorageQueueRows({ includeArkline }) {
       id: `arkline-reqc-${line.id}`,
       arkline_reqc_queue_id: line.id,
       inbound_id: null,
-      packing_group_key: `ARKLINE_REQC::${line.id}`,
+      packing_group_key: JSON.stringify([
+        'ARKLINE_GRADE_A', line.finalization?.workflow_type,
+        line.finalization?.po_id, line.finalization?.sku_induk, String(line.size).trim().toUpperCase(),
+      ]),
       storing_type: 'ARKLINE',
       package_type: line.finalization?.workflow_type === 'INITIAL_QC' ? 'ARKLINE_QC' : 'ARKLINE_RE_QC',
       brand_code: 'ARKLINE',

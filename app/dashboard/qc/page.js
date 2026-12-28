@@ -8,6 +8,7 @@ import { ADMIN_EMAIL } from '@/utils/permissions'
 import { useRealtimeRefresh } from '@/utils/supabase/use-realtime-refresh'
 import RegularReQcWorkflow from '@/components/regular-reqc-workflow'
 import ArklineReQcSourceSwitch from '@/components/arkline-reqc-source-switch'
+import ArklinePoDailyFinalization from '@/components/arkline-po-daily-finalization'
 import { loadArklineReQcLoanSources } from '@/utils/arkline-reqc-loan-sources.mjs'
 import { buildArklineRejectDetailUsage, clampArklineRejectDraftQty, getArklineRejectUsageBreakdown, mergeArklineRejectDraftRows } from '@/utils/arkline-reject-detail-usage.mjs'
 import { getQcProductGroupKey } from '@/utils/qc-product-identity.mjs'
@@ -3161,8 +3162,7 @@ export default function QcDashboardPage() {
   const selectedRejectReceiptGroupKey = selectedRejectReceiptGroupIds.join(',')
   useEffect(() => {
     const isArklineReqc = qcMode === 're_qc' && reQcSource === 'arkline'
-    const isArklinePoQc = qcMode === 'arkline' && !arklineMaterialMode
-    if (!rejectDetailSummary || (!isArklineReqc && !isArklinePoQc) || !selectedRejectReceiptGroupKey) {
+    if (!rejectDetailSummary || !isArklineReqc || !selectedRejectReceiptGroupKey) {
       setArklineReqcGradeAPreviews({})
       setConfirmArklineReqcGroupId('')
       setArklineGradeAFinalizationError(null)
@@ -3171,7 +3171,7 @@ export default function QcDashboardPage() {
 
     let cancelled = false
     const groupIds = selectedRejectReceiptGroupKey.split(',')
-    const previewRpc = isArklinePoQc ? 'preview_arkline_po_grade_a' : 'preview_arkline_reqc_grade_a'
+    const previewRpc = 'preview_arkline_reqc_grade_a'
     Promise.all(groupIds.map(async (groupId) => {
       const { data, error: previewError } = await supabase.rpc(previewRpc, { p_receipt_group_id: groupId })
       return [groupId, previewError ? { ready: false, reason: previewError.message } : data]
@@ -3191,7 +3191,7 @@ export default function QcDashboardPage() {
       }
     })
     return () => { cancelled = true }
-  }, [arklineMaterialMode, qcMode, reQcSource, rejectDetailSummary, selectedRejectReceiptGroupKey])
+  }, [qcMode, reQcSource, rejectDetailSummary, selectedRejectReceiptGroupKey])
 
   async function handleFinalizeArklineReqcGradeA(groupId) {
     const preview = arklineReqcGradeAPreviews[groupId]
@@ -6339,7 +6339,18 @@ export default function QcDashboardPage() {
               </div>
             </div>
 
-            {(((qcMode === 're_qc' && reQcSource === 'arkline') && selectedRejectReceiptGroupIds.length > 0) || (qcMode === 'arkline' && !arklineMaterialMode)) && allTime ? (
+            {qcMode === 'arkline' && !arklineMaterialMode && allTime ? renderReadOnlyRejectSection(
+              'gradeAFinalization',
+              'Grade A Finalization',
+              'By arrival and QC date',
+              <ArklinePoDailyFinalization
+                key={selectedRejectTaskRows[0]?.arkline_po_item_id || 'unlinked'}
+                supabase={supabase}
+                itemId={selectedRejectTaskRows[0]?.arkline_po_item_id}
+              />
+            ) : null}
+
+            {qcMode === 're_qc' && reQcSource === 'arkline' && selectedRejectReceiptGroupIds.length > 0 && allTime ? (
               renderReadOnlyRejectSection(
                 'gradeAFinalization',
                 'Grade A Finalization',

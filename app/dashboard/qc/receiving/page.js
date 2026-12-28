@@ -3715,6 +3715,8 @@ export default function QcReceivingPage() {
       setSaving(true)
 
       const qcCycleId = currentPlanRows.find((task) => task.qc_cycle_id)?.qc_cycle_id || crypto.randomUUID()
+      const nextQcCycleId = arklinePlannerMode === 'po' && !selectedArklineReworkSource &&
+        currentPlanRows.some((task) => task.status === 'done') ? crypto.randomUUID() : qcCycleId
       const referencedPersistedTaskIds = new Set()
       const insertPayload = []
       const updatesForPersistedRows = []
@@ -3731,6 +3733,15 @@ export default function QcReceivingPage() {
           }
           const lockedQty = Number(persistedRow?.locked_qty ?? split.locked_qty ?? 0)
           const allocatedQty = Number(split.qty || 0)
+
+          // Completed tasks are immutable once finalized; leave them untouched when adding a batch.
+          if (arklinePlannerMode === 'po' && !selectedArklineReworkSource && persistedRow?.status === 'done') {
+            if (allocatedQty !== Number(persistedRow.allocated_qty) ||
+                String(split.member_email).trim().toLowerCase() !== String(persistedRow.assigned_to).trim().toLowerCase()) {
+              blockingError = 'Completed QC tasks cannot be changed. Add a new allocation instead.'
+            }
+            return
+          }
 
           if (allocatedQty < lockedQty) {
             blockingError = `Allocated qty for ${split.member_email} on ${row.model_name} cannot be less than the committed qty (${lockedQty}).`
@@ -3760,7 +3771,7 @@ export default function QcReceivingPage() {
             source_return_batch_id: selectedArklineReworkSource?.returnBatchId || null,
             qc_round_number: Number(selectedArklineReworkSource?.roundNumber || 1),
             qc_type: selectedArklineReworkSource ? 'RE_QC' : 'INITIAL',
-            qc_cycle_id: qcCycleId,
+            qc_cycle_id: persistedRow?.qc_cycle_id || nextQcCycleId,
           }
 
           if (persistedRow) {
