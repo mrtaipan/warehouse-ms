@@ -3486,6 +3486,7 @@ export default function StorageOverviewPage() {
   }
 
   function openTemporaryDestinationModal(source) {
+    if (source === 'queue' && selectedQueueEntries.some((entry) => normalizeFilterValue(entry.storing_type) === 'ARKLINE')) return
     const rows = source === 'queue'
       ? selectedQueueEntries.flatMap((entry) => (entry.items || [])
         .filter((item) => Number(item.qty || 0) > 0)
@@ -7095,10 +7096,10 @@ export default function StorageOverviewPage() {
                   {(visibleListMode === 'queue' ? selectedQueueEntries.length : selectedPutawayEntries.length) > 0 ? <span style={styles.actionBadge}>{visibleListMode === 'queue' ? selectedQueueEntries.length : selectedPutawayEntries.length}</span> : null}
                 </button> : null}
                 {(canTakeStorageItem || visibleListMode === 'putaway-queue') ? <button type="button" onClick={() => openTemporaryDestinationModal('queue')}
-                  style={{ ...styles.iconChecklistButton, ...styles.queueToolbarButton, ...styles.iconActionButtonWithBadge, ...(visibleListMode === 'putaway-queue' || selectedQueueEntries.length === 0 ? styles.iconActionButtonDisabled : {}) }}
-                  title={visibleListMode === 'putaway-queue' ? 'Unavailable for Shelving Queue' : 'Add selected items to Temp. Sales Area'}
+                  style={{ ...styles.iconChecklistButton, ...styles.queueToolbarButton, ...styles.iconActionButtonWithBadge, ...(visibleListMode === 'putaway-queue' || selectedQueueEntries.length === 0 || selectedQueueEntries.some((entry) => normalizeFilterValue(entry.storing_type) === 'ARKLINE') ? styles.iconActionButtonDisabled : {}) }}
+                  title={visibleListMode === 'putaway-queue' || selectedQueueEntries.some((entry) => normalizeFilterValue(entry.storing_type) === 'ARKLINE') ? 'Unavailable for Arkline or Shelving Queue' : 'Add selected items to Temp. Sales Area'}
                   aria-label="Add selected items to Temp. Sales Area"
-                  disabled={visibleListMode === 'putaway-queue' || selectedQueueEntries.length === 0}>
+                  disabled={visibleListMode === 'putaway-queue' || selectedQueueEntries.length === 0 || selectedQueueEntries.some((entry) => normalizeFilterValue(entry.storing_type) === 'ARKLINE')}>
                   <svg viewBox="0 0 24 24" style={styles.resetIcon} aria-hidden="true">
                     <path d="M8 3h8" /><path d="M9 3v3h6V3" /><path d="M6 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7a2 2 0 0 0-1-2h-1" /><path d="m7 12 2 2 4-4" /><path d="M7 17h8" />
                   </svg>
