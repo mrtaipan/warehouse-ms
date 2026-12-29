@@ -35,7 +35,7 @@ begin
 end;
 $$;
 
-create function public.list_arkline_loan_outstanding_items(p_loan_id uuid)
+create or replace function public.list_arkline_loan_outstanding_items(p_loan_id uuid)
 returns table(request_item_id uuid, sku_id text, item_name text, size text, available_qty bigint)
 language plpgsql stable security definer set search_path = ''
 as $$
@@ -56,7 +56,7 @@ begin
 end;
 $$;
 
-create function public.allocate_arkline_loan_reqc(p_request_item_id uuid, p_assigned_to text, p_qty integer)
+create or replace function public.allocate_arkline_loan_reqc(p_request_item_id uuid, p_assigned_to text, p_qty integer)
 returns bigint language plpgsql security definer set search_path = ''
 as $$
 declare
@@ -113,7 +113,7 @@ begin
 end;
 $$;
 
-create function public.save_arkline_loan_reqc_plan(p_allocations jsonb)
+create or replace function public.save_arkline_loan_reqc_plan(p_allocations jsonb)
 returns integer language plpgsql security definer set search_path = ''
 as $$
 declare

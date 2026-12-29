@@ -36,6 +36,7 @@ test('Arkline loan allocation records only the allocated return and prevents ove
     `)
     const migration = await readFile(new URL('../supabase/migrations/20261229093708_arkline_loan_direct_reqc_allocation.sql', import.meta.url), 'utf8')
     await db.exec(migration)
+    await db.exec(migration)
     const loans = await db.query('select * from list_arkline_reqc_loan_sources()')
     assert.equal(loans.rows.length, 1)
     assert.equal(loans.rows[0].loan_number, 'AL1')
