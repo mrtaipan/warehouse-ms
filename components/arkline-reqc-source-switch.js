@@ -1,6 +1,19 @@
 'use client'
 
-export default function ArklineReQcSourceSwitch({ loanMode, onChange }) {
+export default function ArklineReQcSourceSwitch({ loanMode, onChange, showLabels = false }) {
+  if (showLabels) {
+    return (
+      <div role="group" aria-label="Arkline Re-QC source" style={{ display: 'inline-flex', gap: 2, padding: 2, border: '1px solid #cbd5e1', borderRadius: 8, background: '#f1f5f9' }}>
+        {[['arkline', 'PO ID'], ['arkline-loan', 'Product Loan']].map(([source, label]) => {
+          const active = loanMode === (source === 'arkline-loan')
+          return <button key={source} type="button" aria-pressed={active} onClick={() => onChange(source)}
+            style={{ border: 0, borderRadius: 6, padding: '4px 9px', fontSize: 12, fontWeight: active ? 700 : 500, cursor: 'pointer', backgroundColor: active ? '#fff' : 'transparent', color: active ? '#172033' : '#475569' }}>
+            {label}
+          </button>
+        })}
+      </div>
+    )
+  }
   return (
     <button
       type="button"

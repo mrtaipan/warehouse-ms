@@ -82,9 +82,13 @@ export default function ArklinePoDailyFinalization({ supabase, itemId }) {
         {entries.map((day) => <div key={day.qc_date} style={{ borderTop: '1px solid #e2e8f0', paddingTop: 12, display: 'grid', gap: 8 }}>
           <div style={rowStyle}>
             <strong>QC {formatDate(day.qc_date)}</strong>
-            {day.finalized_qty > 0 && <span style={{ color: '#047857' }}>Finalized {day.finalized_qty} pcs</span>}
+            {day.finalized_qty > 0 && <span style={{ color: '#047857' }}>Finalized QC {day.finalized_qty} pcs</span>}
             {day.preview && <span>Checked {day.preview.received_qty} / Grade A {day.preview.grade_a_qty} / Reject B-C {day.preview.reject_detail_qty}</span>}
           </div>
+          {day.finalized_sizes?.length > 0 && <div style={{ display: 'grid', gap: 6, color: '#047857' }}>
+            <strong>Grade A Finalized: {day.finalized_sizes.reduce((sum, s) => sum + Number(s.qty || 0), 0)} pcs</strong>
+            <div style={rowStyle}>{day.finalized_sizes.map((s) => <span key={s.size}>{s.size}: <strong>{s.qty}</strong></span>)}</div>
+          </div>}
           {day.error || (day.preview && !day.preview.ready) ? <span role="alert" style={{ color: '#b45309' }}>{day.error || day.preview.reason}</span> : null}
           {day.preview && <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'center', fontSize: 13 }}>
             <thead><tr style={{ background: '#f1f5f9' }}><th>Size</th><th>Checked</th><th>Reject</th><th>Grade A</th></tr></thead>

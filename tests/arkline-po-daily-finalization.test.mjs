@@ -44,6 +44,10 @@ test('PO QC finalizes completed daily tasks without locking future allocations',
     `)
     const migration = await readFile(new URL('../supabase/migrations/20261228060548_arkline_po_daily_grade_a_finalization.sql', import.meta.url), 'utf8')
     await db.exec(migration)
+    const aggregateMigration = await readFile(new URL('../supabase/migrations/20270117090000_arkline_po_daily_grade_a_aggregate_validation.sql', import.meta.url), 'utf8')
+    await db.exec(aggregateMigration)
+    const sizesMigration = await readFile(new URL('../supabase/migrations/20270117090100_arkline_po_daily_finalized_sizes.sql', import.meta.url), 'utf8')
+    await db.exec(sizesMigration)
     const list = async () => (await db.query('select list_arkline_po_daily_grade_a($1) as data', [id(10)])).rows[0].data
     const finalize = (task, qty) => db.query('select finalize_arkline_po_daily_grade_a($1::uuid[], $2::jsonb)', [
       [id(task)], JSON.stringify([{ size: 'M', qty }]),
@@ -56,12 +60,32 @@ test('PO QC finalizes completed daily tasks without locking future allocations',
     await assert.rejects(() => db.query('update arkline_po_item_receipts set size = $1 where id = $2', ['L', id(11)]), /finalized/)
     await db.query('update arkline_po_item_receipts set storage_qty_stored = 60 where id = $1', [id(11)])
     await finalize(21, 5)
+    assert.deepEqual((await list())[0].finalized_sizes, [{ size: 'M', qty: 15 }])
     assert.equal((await db.query('select sum(qty)::integer as qty from arkline_reqc_grade_a_queue')).rows[0].qty, 20)
     assert.deepEqual((await list()).map((d) => [d.task_ids.length, d.finalized_qty]), [[0, 25], [0, 15]])
     await db.query(`insert into arkline_qc values ($1,$2,$3,'PO-1','SKU-1','Hoodie',
       '2026-12-05 10:00+07','INITIAL','done','PO_RECEIPT_QUEUE','M',10,10,0,0,$4)`, [id(22), id(10), id(12), id(32)])
     await finalize(22, 10)
     assert.equal((await db.query('select sum(qty)::integer as qty from arkline_reqc_grade_a_queue')).rows[0].qty, 30)
+    await db.exec(`
+      insert into arkline_po_item_receipts values
+        ('${id(51)}','${id(10)}','${id(50)}','INITIAL',true,'2026-12-06','L',0),
+        ('${id(52)}','${id(10)}','${id(50)}','INITIAL',true,'2026-12-06','S',0);
+      insert into arkline_qc values
+        ('${id(53)}','${id(10)}','${id(50)}','PO-1','SKU-1','Hoodie','2026-12-07 10:00+07',
+          'INITIAL','done','PO_RECEIPT_QUEUE','L',10,7,0,3,'${id(55)}'),
+        ('${id(54)}','${id(10)}','${id(50)}','PO-1','SKU-1','Hoodie','2026-12-07 11:00+07',
+          'INITIAL','done','PO_RECEIPT_QUEUE','S',10,8,0,2,'${id(56)}');
+      insert into arkline_qc_reject_details values
+        ('${id(57)}','${id(53)}','C','S',2), ('${id(58)}','${id(53)}','C','L',1),
+        ('${id(59)}','${id(54)}','C','L',2);
+    `)
+    const preview = (await db.query('select preview_arkline_po_daily_grade_a($1::uuid[]) as data', [[id(53), id(54)]])).rows[0].data
+    assert.equal(preview.ready, true)
+    assert.deepEqual(preview.sizes.map((s) => [s.size, s.qty_a]), [['L', 7], ['S', 8]])
+    await db.query('select finalize_arkline_po_daily_grade_a($1::uuid[], $2::jsonb)', [
+      [id(53), id(54)], JSON.stringify([{ size: 'L', qty: 7 }, { size: 'S', qty: 8 }]),
+    ])
   } finally {
     await db.close()
   }

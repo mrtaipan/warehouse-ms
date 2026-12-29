@@ -456,6 +456,8 @@ export default function RegularReQcWorkflow({ view = 'queue', source = 'regular'
     printWindow.print()
   }
 
+  if (isArklineLoan && view === 'queue' && !loading && !error && !openQueueRows.length) return null
+
   return (
     <main className={`${styles.page} ${view === 'queue' ? styles.queuePage : styles.resultPage}`}>
       {error ? <p className={styles.messageError} role="alert">{error}</p> : null}

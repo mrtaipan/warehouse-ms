@@ -1003,7 +1003,7 @@ async function fetchAllStorageQueueRows({ includeArkline }) {
   for (let offset = 0; includeArkline; offset += BATCH_SIZE) {
     const { data, error } = await supabase
       .from('arkline_reqc_grade_a_queue')
-      .select('id, finalization_id, size, qty, created_at, finalization:finalization_id (receipt_group_id, po_id, sku_induk, model_name, workflow_type, finalized_by, finalized_at, return_batch:return_batch_id (return_number))')
+      .select('id, finalization_id, size, qty, storage_qty_stored, created_at, finalization:finalization_id (receipt_group_id, po_id, sku_induk, model_name, workflow_type, finalized_by, finalized_at, return_batch:return_batch_id (return_number))')
       .eq('status', 'STORAGE_QUEUE')
       .order('created_at', { ascending: false })
       .range(offset, offset + BATCH_SIZE - 1)
@@ -1023,7 +1023,7 @@ async function fetchAllStorageQueueRows({ includeArkline }) {
       source_variant_code: line.finalization?.sku_induk || '',
       pl_name: line.finalization?.model_name || 'Arkline Re-QC item',
       size_label: line.size,
-      qty: line.qty,
+      qty: Math.max(0, Number(line.qty || 0) - Number(line.storage_qty_stored || 0)),
       packed_by: line.finalization?.finalized_by || '',
       return_number: line.finalization?.return_batch?.return_number || '',
       po_id: line.finalization?.po_id || '',
@@ -4304,7 +4304,7 @@ export default function StorageOverviewPage() {
       return
     }
 
-    if (selectedQueueEntries[0]?.package_type === 'ARKLINE_PO_RECEIPT' && selectedQueueEntries.length > 1) {
+    if (['ARKLINE_QC', 'ARKLINE_RE_QC', 'ARKLINE_PO_RECEIPT'].includes(selectedQueueEntries[0]?.package_type) && selectedQueueEntries.length > 1) {
       setError('Store one Arkline PO product and size at a time so its quantity can be allocated precisely.')
       return
     }
@@ -4317,7 +4317,7 @@ export default function StorageOverviewPage() {
       locationCode: '',
       subLocation: '',
       notes: '',
-      storeQty: ['ARKLINE_PO_RECEIPT', 'ARKLINE_REJECT'].includes(selectedQueueEntries[0]?.package_type) ? String(selectedQueueEntries[0].totalQty || '') : '',
+      storeQty: ['ARKLINE_PO_RECEIPT', 'ARKLINE_REJECT', 'ARKLINE_QC', 'ARKLINE_RE_QC'].includes(selectedQueueEntries[0]?.package_type) ? String(selectedQueueEntries[0].totalQty || '') : '',
       rackLocationId: '',
     })
     setQueueModalError('')
@@ -5928,9 +5928,16 @@ export default function StorageOverviewPage() {
         return
       }
 
-      const { error: arklineReqcError } = await supabase.rpc('store_arkline_reqc_grade_a', {
+      const storeQty = Number(queueForm.storeQty || 0)
+      if (!Number.isInteger(storeQty) || storeQty < 1 || storeQty > queueQty) {
+        setQueueModalError(`Enter a whole-number quantity from 1 to ${queueQty}.`)
+        setStoringQueue(false)
+        return
+      }
+      const { error: arklineReqcError } = await supabase.rpc('store_arkline_grade_a_qty', {
         p_queue_ids: arklineReqcItems.map((item) => item.arkline_reqc_queue_id),
         p_rack_location_id: selectedQueueLocation.id,
+        p_qty: storeQty,
         p_notes: queueForm.notes.trim() || null,
       })
       if (arklineReqcError) {
@@ -5942,7 +5949,7 @@ export default function StorageOverviewPage() {
       await refreshInventoryData({ forceStorage: true })
       setSelectedQueueKeys((current) => current.filter((key) => !queueEntries.some((entry) => String(entry.key) === String(key))))
       const workflowLabel = arklineReqcItems[0]?.package_type === 'ARKLINE_QC' ? 'Arkline QC' : 'Arkline Re-QC'
-      setSuccess(`${arklineReqcItems.length} ${workflowLabel} Grade A item(s) stored successfully.`)
+      setSuccess(`${storeQty} pcs of ${workflowLabel} Grade A stored. Remaining quantity stays in Storage Queue.`)
       setStoringQueue(false)
       closeQueueModal()
       return
@@ -9115,7 +9122,7 @@ export default function StorageOverviewPage() {
                 </strong>
               </div>
 
-              {['ARKLINE_PO_RECEIPT', 'ARKLINE_REJECT'].includes(queueModalEntry.package_type) ? (
+              {['ARKLINE_PO_RECEIPT', 'ARKLINE_REJECT', 'ARKLINE_QC', 'ARKLINE_RE_QC'].includes(queueModalEntry.package_type) ? (
                 <div style={styles.field}>
                   <label style={styles.label} htmlFor="arkline-po-store-qty">Qty to Store (available {queueModalEntry.totalQty} pcs)</label>
                   <input

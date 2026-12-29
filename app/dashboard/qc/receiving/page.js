@@ -9,6 +9,7 @@ import { getRolesForPermissionCode } from '@/utils/role-permissions'
 import { readFileAsDataUrl } from '../shared'
 import RegularReQcWorkflow from '@/components/regular-reqc-workflow'
 import ArklineReQcSourceSwitch from '@/components/arkline-reqc-source-switch'
+import ArklineLoanReqcAllocation from '@/components/arkline-loan-reqc-allocation'
 import { loadArklineReQcLoanSources } from '@/utils/arkline-reqc-loan-sources.mjs'
 import { loadProductCatalog, withCurrentProductLabels } from '@/utils/product-catalog-display.mjs'
 
@@ -1690,6 +1691,7 @@ function ReceivingModePicker({ qcMode, reQcSource, arklinePlannerMode, isMobileL
 export default function QcReceivingPage() {
   const pathname = usePathname()
   const sourceListRef = useRef(null)
+  const loanPlanSaveRef = useRef(null)
   const newRowCounterRef = useRef(0)
   const [viewportWidth, setViewportWidth] = useState(1280)
   const [inbounds, setInbounds] = useState([])
@@ -1720,6 +1722,7 @@ export default function QcReceivingPage() {
   const [loanSources, setLoanSources] = useState([])
   const [selectedLoanId, setSelectedLoanId] = useState('')
   const [loanSourceError, setLoanSourceError] = useState('')
+  const [loanRevision, setLoanRevision] = useState(0)
   const [arklinePlannerMode, setArklinePlannerMode] = useState('product')
   const [arklineQcTarget, setArklineQcTarget] = useState('garment')
   const [selectedMaterialPoId, setSelectedMaterialPoId] = useState('')
@@ -1786,7 +1789,7 @@ export default function QcReceivingPage() {
       setLoanSourceError(loadError?.message || '')
     })
     return () => { cancelled = true }
-  }, [])
+  }, [loanRevision])
 
   const selectedLoanQueueIds = useMemo(
     () => loanSources.find((loan) => loan.loan_id === selectedLoanId)?.queue_ids || [],
@@ -4175,7 +4178,7 @@ export default function QcReceivingPage() {
                 <div style={styles.field}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <label style={styles.label}>{reQcSource === 'arkline-loan' ? 'Loan Number' : 'PO ID'}</label>
-                    <ArklineReQcSourceSwitch loanMode={reQcSource === 'arkline-loan'} onChange={setReQcSource} />
+                    <ArklineReQcSourceSwitch loanMode={reQcSource === 'arkline-loan'} onChange={setReQcSource} showLabels />
                   </div>
                   <select
                     value={reQcSource === 'arkline-loan' ? selectedLoanId : selectedArklinePoId}
@@ -4609,7 +4612,8 @@ export default function QcReceivingPage() {
             )}
             {qcMode === 're_qc' ? (
               <div style={{ display: reQcSource === 'arkline-loan' ? 'block' : 'none' }}>
-                <RegularReQcWorkflow view="queue" source="arkline-loan" queueIds={selectedLoanQueueIds} />
+                {reQcSource === 'arkline-loan' && <ArklineLoanReqcAllocation supabase={supabase} loanId={selectedLoanId} saveRef={loanPlanSaveRef} onAllocated={() => setLoanRevision((n) => n + 1)} />}
+                {selectedLoanQueueIds.length > 0 ? <RegularReQcWorkflow key={loanRevision} view="queue" source="arkline-loan" queueIds={selectedLoanQueueIds} /> : null}
               </div>
             ) : null}
           </>
@@ -5173,12 +5177,12 @@ export default function QcReceivingPage() {
           {!isSelectedSourceCompleted ? (
             <button
               type="button"
-              onClick={handleSavePlan}
-              disabled={saving || (qcMode !== 'regular' ? !modelRows.length : !selectedSource)}
+              onClick={reQcSource === 'arkline-loan' && isReQcMode ? () => loanPlanSaveRef.current?.() : handleSavePlan}
+              disabled={reQcSource === 'arkline-loan' && isReQcMode ? !selectedLoanId : saving || (qcMode !== 'regular' ? !modelRows.length : !selectedSource)}
               style={{
                 ...styles.primaryButton,
                 ...(isMobileLayout ? { width: '100%' } : {}),
-                ...(saving || (qcMode !== 'regular' ? !modelRows.length : !selectedSource) ? styles.buttonDisabled : {}),
+                ...(reQcSource === 'arkline-loan' && isReQcMode ? (!selectedLoanId ? styles.buttonDisabled : {}) : saving || (qcMode !== 'regular' ? !modelRows.length : !selectedSource) ? styles.buttonDisabled : {}),
               }}
             >
               {saving ? 'Saving...' : 'Save QC Plan'}
