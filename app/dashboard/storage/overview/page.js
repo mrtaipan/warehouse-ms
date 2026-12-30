@@ -2435,7 +2435,7 @@ export default function StorageOverviewPage() {
     )
     .sort((left, right) => naturalSort.compare(String(left.sub_location), String(right.sub_location)))
 
-  const selectedQueueLocation = queueModalEntry?.package_type === 'ARKLINE_REJECT'
+  const selectedQueueLocation = ['ARKLINE_REJECT', 'ARKLINE_PO_RECEIPT', 'ARKLINE_QC', 'ARKLINE_RE_QC'].includes(queueModalEntry?.package_type)
     ? queueEligibleRackLocations.find((item) => String(item.id) === queueForm.rackLocationId)
     : queueSubLocationOptions.find((item) => item.sub_location === queueForm.subLocation)
   const temporaryStoreEligibleRackLocations = scopedRackLocations.filter((item) => {
@@ -9043,7 +9043,7 @@ export default function StorageOverviewPage() {
             </div>
 
             <form id="storage-queue-form" onSubmit={handleQueueStoreSubmit} style={styles.modalForm}>
-              {queueModalEntry.package_type === 'ARKLINE_REJECT' ? (
+              {['ARKLINE_REJECT', 'ARKLINE_PO_RECEIPT', 'ARKLINE_QC', 'ARKLINE_RE_QC'].includes(queueModalEntry.package_type) ? (
                 <div style={styles.field}>
                   <label style={styles.label}>Pallet / Shelving Location</label>
                   <select
