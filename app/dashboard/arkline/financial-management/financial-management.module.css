@@ -1431,3 +1431,7 @@
     padding: 0;
   }
 }
+.endorsementLabelRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.endorsementBudget { display: flex; flex-wrap: wrap; gap: 12px 24px; padding-top: 8px; font-size: 12px; color: #64748b; }
+.endorsementBudget span { display: grid; gap: 4px; }
+.endorsementBudget strong { color: #0f172a; font-variant-numeric: tabular-nums; }

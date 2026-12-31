@@ -14,6 +14,7 @@ const supabase = createClient()
 const PAYMENT_REQUEST_BUCKET = 'arkline-payments'
 const ARKLINE_PAYMENT_DETAIL_SELECT = `
   id,
+  endorsement_id,
   payment_basis,
   po_source_type,
   po_number,
@@ -91,6 +92,7 @@ function createDraft() {
     payment_basis: 'NON_PO_BASED',
     po_source_type: 'GARMENT',
     linked_po_number: '',
+    endorsement_id: '',
     invoice_number: '',
     no_invoice_number: false,
     category_id: '',
@@ -166,34 +168,10 @@ function getPoSortNumber(value) {
   return fallback ? Number(fallback[1]) : Number.MAX_SAFE_INTEGER
 }
 
-const ROMAN_MONTHS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII']
-
-function getInternalInvoicePrefix(date = new Date()) {
-  const month = ROMAN_MONTHS[date.getMonth()] || 'I'
-  const year = String(date.getFullYear()).slice(-2)
-  return `INV-${month}${year}`
-}
-
-async function generateInternalInvoiceNumber() {
-  const prefix = getInternalInvoicePrefix()
-  const { data, error } = await supabase.from('arkline_payment').select('invoice_number').like('invoice_number', `${prefix}-%`)
-
-  if (error) {
-    throw new Error(error.message)
-  }
-
-  const maxIteration = (data || []).reduce((highest, item) => {
-    const match = String(item?.invoice_number || '').match(new RegExp(`^${prefix}-(\\d{3})$`))
-    if (!match) return highest
-    return Math.max(highest, Number(match[1]))
-  }, 0)
-
-  return `${prefix}-${String(maxIteration + 1).padStart(3, '0')}`
-}
-
 function normalizeRequest(row) {
   return {
     id: row?.id || '',
+    endorsement_id: row?.endorsement_id || '',
     payment_basis: row?.payment_basis || 'NON_PO_BASED',
     po_source_type: row?.po_source_type || 'GARMENT',
     po_number: row?.po_number || '',
@@ -294,6 +272,10 @@ export default function ArklineFinancialManagementPage({
   const [poOptions, setPoOptions] = useState([])
   const [materialPoOptions, setMaterialPoOptions] = useState([])
   const [categories, setCategories] = useState([])
+  const [endorsementOptions, setEndorsementOptions] = useState([])
+  const [endorsementLoading, setEndorsementLoading] = useState(false)
+  const [endorsementError, setEndorsementError] = useState('')
+  const [endorsementReload, setEndorsementReload] = useState(0)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('ALL')
   const [requesterFilter, setRequesterFilter] = useState('ALL')
@@ -301,6 +283,24 @@ export default function ArklineFinancialManagementPage({
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [draft, setDraft] = useState(createDraft())
   const [editingRequest, setEditingRequest] = useState(null)
+  const isKolPayment = draft.payment_basis === 'NON_PO_BASED' && ['KOL/ENDORSE', 'KOL/ENDORSED'].includes(String(categories.find(category => String(category.id) === String(draft.category_id))?.name || '').replace(/\s+/g, '').toUpperCase())
+  useEffect(() => {
+    if (!showCreateModal || !isKolPayment) return
+    let cancelled = false
+    async function loadEndorsements() {
+      setEndorsementLoading(true)
+      setEndorsementError('')
+      try {
+        const result = await supabase.rpc('list_arkline_endorsement_payment_options', { p_exclude_payment_id: editingRequest?.id || null })
+        if (result.error) throw result.error
+        if (!cancelled) setEndorsementOptions(result.data || [])
+      } catch (error) {
+        if (!cancelled) { setEndorsementOptions([]); setEndorsementError(error.message || 'Unable to load endorsements.') }
+      } finally { if (!cancelled) setEndorsementLoading(false) }
+    }
+    void loadEndorsements()
+    return () => { cancelled = true }
+  }, [showCreateModal, isKolPayment, editingRequest?.id, endorsementReload])
   const [existingDraftAttachments, setExistingDraftAttachments] = useState([])
   const [removedDraftAttachmentIds, setRemovedDraftAttachmentIds] = useState([])
   const [selectedRequest, setSelectedRequest] = useState(null)
@@ -652,6 +652,7 @@ export default function ArklineFinancialManagementPage({
       payment_basis: item.payment_basis || 'NON_PO_BASED',
       po_source_type: item.po_source_type || 'GARMENT',
       linked_po_number: String(item.po_number || '').trim().toUpperCase(),
+      endorsement_id: item.endorsement_id || '',
       invoice_number: item.invoice_number || '',
       no_invoice_number: false,
       category_id: item.category_id || '',
@@ -718,23 +719,21 @@ export default function ArklineFinancialManagementPage({
     }
   }
 
-  async function handleNoInvoiceNumberChange(checked) {
-    if (!checked) {
-      setDraft((prev) => ({ ...prev, no_invoice_number: false, invoice_number: '' }))
-      return
-    }
-
-    try {
-      const invoiceNumber = await generateInternalInvoiceNumber()
-      setDraft((prev) => ({ ...prev, no_invoice_number: true, invoice_number: invoiceNumber }))
-    } catch (invoiceError) {
-      setError(invoiceError.message || 'Failed to generate internal invoice number.')
-    }
+  function handleNoInvoiceNumberChange(checked) {
+    setDraft((prev) => ({ ...prev, no_invoice_number: checked, invoice_number: '' }))
   }
 
   async function handleCreateRequest() {
     setError('')
     setSuccess('')
+    if (saving) return
+    if (isKolPayment) {
+      if (endorsementLoading || endorsementError) { setError(endorsementError || 'Please wait for endorsement options.'); return }
+      if (!draft.endorsement_id) { setError('Choose the endorsement for this KOL/ENDORSE request.'); return }
+      const option = endorsementOptions.find(item => item.id === draft.endorsement_id)
+      if (!option && !(editingRequest?.endorsement_id === draft.endorsement_id)) { setError('This endorsement is already fully submitted. Refresh the endorsement list.'); return }
+      if (option && Number(normalizeDigits(draft.amount)) > Number(option.remaining_amount)) { setError('Amount exceeds the remaining endorsement fee available to submit.'); return }
+    }
 
     if (!profile?.email) {
       setError('Your profile is not ready yet. Please refresh and try again.')
@@ -791,8 +790,9 @@ export default function ArklineFinancialManagementPage({
     const uploadedPaths = []
 
     try {
-        const resolvedInvoiceNumber = draft.no_invoice_number ? await generateInternalInvoiceNumber() : normalizeUppercase(draft.invoice_number).trim()
+        const resolvedInvoiceNumber = !editingRequest && draft.payment_basis === 'NON_PO_BASED' && draft.no_invoice_number ? null : normalizeUppercase(draft.invoice_number).trim()
         const payload = {
+        endorsement_id: isKolPayment ? draft.endorsement_id : null,
         payment_basis: draft.payment_basis,
         po_source_type: draft.payment_basis === 'PO_BASED' ? draft.po_source_type : null,
         po_number: draft.payment_basis === 'PO_BASED' ? resolvedPo?.poNumber || null : null,
@@ -859,7 +859,7 @@ export default function ArklineFinancialManagementPage({
       setSuccess(
         editingRequest
           ? `Payment request ${payload.invoice_number} updated.`
-          : `Payment request ${payload.invoice_number} submitted.`
+          : `Payment request ${targetRequest?.invoice_number || payload.invoice_number} submitted.`
       )
       setShowCreateModal(false)
       setDraft(createDraft())
@@ -1499,12 +1499,14 @@ export default function ArklineFinancialManagementPage({
                   <select
                     className={styles.select}
                     value={draft.payment_basis}
+                    disabled={Boolean(editingRequest?.endorsement_id)}
                     onChange={(event) =>
                       setDraft((prev) => ({
                         ...prev,
                         payment_basis: event.target.value,
                         po_source_type: 'GARMENT',
                         linked_po_number: '',
+                        endorsement_id: '',
                       }))
                     }
                   >
@@ -1532,7 +1534,8 @@ export default function ArklineFinancialManagementPage({
                     <select
                       className={styles.select}
                       value={draft.category_id}
-                      onChange={(event) => setDraft((prev) => ({ ...prev, category_id: event.target.value }))}
+                      disabled={Boolean(editingRequest?.endorsement_id)}
+                      onChange={(event) => setDraft((prev) => ({ ...prev, category_id: event.target.value, endorsement_id: '' }))}
                     >
                       <option value="">Choose category</option>
                       {categories.map((item) => (
@@ -1586,10 +1589,10 @@ export default function ArklineFinancialManagementPage({
                   </div>
                   <input
                     className={styles.input}
-                    value={draft.invoice_number}
+                    value={draft.payment_basis === 'NON_PO_BASED' && draft.no_invoice_number ? 'Auto' : draft.invoice_number}
                     disabled={draft.payment_basis === 'NON_PO_BASED' && draft.no_invoice_number}
                     onChange={(event) => setDraft((prev) => ({ ...prev, invoice_number: normalizeUppercase(event.target.value) }))}
-                    placeholder={draft.payment_basis === 'NON_PO_BASED' && draft.no_invoice_number ? 'Auto-generated internal invoice number' : ''}
+                    placeholder=""
                   />
                 </div>
 
@@ -1599,7 +1602,8 @@ export default function ArklineFinancialManagementPage({
                     <select
                       className={styles.select}
                       value={draft.category_id}
-                      onChange={(event) => setDraft((prev) => ({ ...prev, category_id: event.target.value }))}
+                      disabled={Boolean(editingRequest?.endorsement_id)}
+                      onChange={(event) => setDraft((prev) => ({ ...prev, category_id: event.target.value, endorsement_id: '' }))}
                     >
                       <option value="">Choose category</option>
                       {categories.map((item) => (
@@ -1622,6 +1626,18 @@ export default function ArklineFinancialManagementPage({
                   />
                 </div>
               </div>
+
+              {isKolPayment && <div className={`${styles.field} ${styles.fullSpan}`}>
+                <div className={styles.endorsementLabelRow}><label className={styles.label}>Endorsement *</label><button type="button" className={styles.secondaryButton} disabled={endorsementLoading} onClick={() => setEndorsementReload(value => value + 1)}>Refresh</button></div>
+                <select className={styles.select} value={draft.endorsement_id} disabled={endorsementLoading || Boolean(editingRequest?.endorsement_id)} onChange={event => setDraft(current => ({ ...current, endorsement_id: event.target.value }))}>
+                  <option value="">{endorsementLoading ? 'Loading endorsements...' : 'Choose endorsement with remaining fee'}</option>
+                  {draft.endorsement_id && !endorsementOptions.some(option => option.id === draft.endorsement_id) && <option value={draft.endorsement_id}>Saved endorsement</option>}
+                  {endorsementOptions.map(option => <option key={option.id} value={option.id}>{option.username} / {option.recipient_name} / {formatDateTime(option.created_at)} / Available {formatCurrency(option.remaining_amount)}</option>)}
+                </select>
+                {endorsementError && <p className={shellStyles.errorText}>{endorsementError}</p>}
+                {!endorsementLoading && !endorsementError && !endorsementOptions.length && <small>No endorsement has a fee balance available to submit.</small>}
+                {(() => { const option = endorsementOptions.find(item => item.id === draft.endorsement_id); return option ? <div className={styles.endorsementBudget}><span>Agreed Fee <strong>{formatCurrency(option.endorsement_fee)}</strong></span><span>Already Submitted / Approved / Paid <strong>{formatCurrency(option.reserved_amount)}</strong></span><span>Available to Submit <strong>{formatCurrency(option.remaining_amount)}</strong></span></div> : null })()}
+              </div>}
 
               <div className={`${styles.formRowThree} ${styles.fullSpan}`.trim()}>
                 <div className={styles.field}>

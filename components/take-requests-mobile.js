@@ -82,6 +82,7 @@ function requestedQtyForDisplay(row) {
 }
 
 function getRequestForLabel(row) {
+  if (row?.requestKind === 'ENDORSEMENT') return row.requester_name || '-'
   if (row?.destination_area !== 'RETUR_KEEPING') return row?.requester_name || '-'
   const picFirstName = String(row?.requester_name || '').trim().split(/\s+/)[0]
   return `Temp. Retur Keeping${picFirstName ? ` (PIC: ${picFirstName})` : ''}`
@@ -159,6 +160,11 @@ function normalizeSizeValue(value) {
 }
 
 async function fetchSourceOptions(row) {
+  if (row.requestKind === 'ENDORSEMENT') {
+    const { data, error } = await supabase.rpc('list_arkline_endorsement_pick_sources', { p_task_id: row.id })
+    if (error) throw error
+    return (data || []).map(source => ({ storageId: source.storage_id, label: source.label, qty: Number(source.qty) }))
+  }
   const searchTerm = row.search_term || row.item_name
   const data = await fetchStorageMatches(supabase, searchTerm, normalizeRequestSource(row.source_type), STORAGE_MATCH_COLUMNS)
 
@@ -300,6 +306,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin, canManageRe
   const [requests, setRequests] = useState([])
   const [loanRecommendations, setLoanRecommendations] = useState({})
   const loanOptionsCache = useRef(new Map())
+  const endorsementPickId = useRef(null)
   const loanIssueInFlight = useRef(false)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -371,9 +378,11 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin, canManageRe
         take_from: 'Choose an Arkline pallet source',
         qty: 0,
       }))
-      setRequests([...restockRows.map((row) => ({ ...row, requestKind: 'RESTOCK' })), ...loanTasks, ...mappedRefillTasks]
+      const { data: endorsementTasks, error: endorsementError } = await supabase.rpc('list_arkline_endorsement_pick_tasks')
+      const mappedEndorsements = (endorsementTasks || []).map(task => ({ ...task, requestKind: 'ENDORSEMENT', requester_name: task.recipient_name || task.username, search_term: task.sku_id, source_type: 'ARKLINE', destination_area: 'ENDORSEMENT', take_from: 'Choose Arkline shelving or pallet stock', note: task.username }))
+      setRequests([...restockRows.map((row) => ({ ...row, requestKind: 'RESTOCK' })), ...loanTasks, ...mappedRefillTasks, ...mappedEndorsements]
         .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))))
-      setError(loanLoadError)
+      setError([loanLoadError, endorsementError ? `Endorsement picks could not load: ${endorsementError.message}` : ''].filter(Boolean).join(' '))
     } catch (loadError) {
       setError(loadError.message || 'Failed to load request list.')
     } finally {
@@ -453,6 +462,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin, canManageRe
   })
 
   async function openCompleteModal(row) {
+    endorsementPickId.current = crypto.randomUUID()
     setSelectedRequest(row)
     setActualQty(row.requestKind === 'SHELVING_REFILL' ? '' : String(row.qty || ''))
     setSourceOptions([])
@@ -580,6 +590,22 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin, canManageRe
       } finally {
         setCompletingId('')
       }
+      return
+    }
+
+    if (selectedRequest.requestKind === 'ENDORSEMENT') {
+      try {
+        if (!Number.isInteger(fulfilledQty) || fulfilledQty > requestedQty) throw new Error('Pick a whole quantity no greater than the remaining endorsement request.')
+        const source = sourceOptions.find(option => String(option.storageId) === selectedSourceValue)
+        if (!source || fulfilledQty > source.qty) throw new Error('Choose shelving or pallet stock with enough quantity.')
+        const { error: pickError } = await supabase.rpc('complete_arkline_endorsement_pick', { p_pick_id: endorsementPickId.current, p_task_id: selectedRequest.id, p_source_storage_id: source.storageId, p_qty: fulfilledQty })
+        if (pickError) throw pickError
+        await refreshRequests(false)
+        closeCompleteModal()
+        setSuccess(`${fulfilledQty} pcs picked for endorsement. Upload was not changed.`)
+      } catch (pickError) {
+        setError(pickError.message || 'Could not complete endorsement pick.')
+      } finally { setCompletingId('') }
       return
     }
 
@@ -902,7 +928,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin, canManageRe
               <div key={`${row.requestKind}-${row.id}`} style={styles.requestCard}>
                 {row.requestKind === 'LOAN' ? <span style={styles.loanBadge}>Product Loan · {row.loanNumber}</span> : null}
                 <div style={styles.ownerCard}>
-                  <span style={styles.ownerLabel}>For</span>
+                  <span style={styles.ownerLabel}>{row.requestKind === 'ENDORSEMENT' ? 'For Endorse:' : 'For'}</span>
                   <strong style={styles.ownerValue}>{row.requestKind === 'SHELVING_REFILL' ? 'Shelving Refill' : getRequestForLabel(row)}</strong>
                   <span style={styles.timeText}>{new Date(row.created_at).toLocaleString('id-ID')}</span>
                 </div>
@@ -912,6 +938,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin, canManageRe
                 <div style={styles.requestCell}>
                   <span style={styles.requestLabel}>Item Name</span>
                   <strong style={styles.requestValue}>{row.item_name}</strong>
+                  {row.requestKind === 'ENDORSEMENT' ? <span style={styles.timeText}>{row.sku_id}</span> : null}
                 </div>
 
                 <div style={styles.requestRow}>
@@ -948,7 +975,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin, canManageRe
                   style={styles.completeButton}
                   disabled={completingId === row.id}
                 >
-                  {completingId === row.id ? 'Processing...' : row.requestKind === 'LOAN' ? 'Issue' : row.requestKind === 'SHELVING_REFILL' ? 'Refill' : 'Complete'}
+                  {completingId === row.id ? 'Processing...' : row.requestKind === 'ENDORSEMENT' ? 'Pick' : row.requestKind === 'LOAN' ? 'Issue' : row.requestKind === 'SHELVING_REFILL' ? 'Refill' : 'Complete'}
                 </button>
               </div>
             ))}
@@ -959,7 +986,7 @@ export default function TakeRequestsMobile({ currentUserId, isAdmin, canManageRe
           <div style={styles.modalOverlay}>
             <div style={styles.modalCard}>
               <div style={styles.modalHeader}>
-                <h2 style={styles.modalTitle}>{selectedRequest.requestKind === 'LOAN' ? 'Issue Loan Item' : selectedRequest.requestKind === 'SHELVING_REFILL' ? 'Shelving Refill' : 'Complete Request'}</h2>
+                <h2 style={styles.modalTitle}>{selectedRequest.requestKind === 'ENDORSEMENT' ? 'Pick Endorsement' : selectedRequest.requestKind === 'LOAN' ? 'Issue Loan Item' : selectedRequest.requestKind === 'SHELVING_REFILL' ? 'Shelving Refill' : 'Complete Request'}</h2>
                 <button type="button" onClick={closeCompleteModal} style={styles.modalCloseButton} aria-label="Close request" title="Close request" disabled={completingId === selectedRequest.id}>
                   ×
                 </button>

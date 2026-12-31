@@ -11,12 +11,12 @@
 .metricToggle button:hover { color: #0f172a; }
 .metricToggle button.metricActive { background: #0f172a; color: #fff; }
 .metricToggle button:focus-visible, .dateParts select:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
-.chartDates { display: flex; align-items: end; gap: 8px; }
-.dateSeparator { display: flex; align-items: center; align-self: end; min-height: 34px; color: #cbd5e1; font-size: 13px; letter-spacing: -2px; }
-.dateField { display: grid; gap: 4px; }
-.dateField > span { color: #64748b; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.chartDates { display: flex; align-items: center; gap: 8px; }
+.dateSeparator { color: #94a3b8; font-size: 13px; }
+.dateField { display: flex; align-items: center; gap: 5px; }
+.dateField > span { color: #64748b; font-size: 11px; font-weight: 600; white-space: nowrap; }
 .dateParts { display: flex; gap: 4px; }
-.dateParts select { min-height: 34px; min-width: 0; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #0f172a; font: inherit; font-size: 12px; cursor: pointer; }
+.dateParts select { height: 32px; min-width: 0; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #0f172a; font: inherit; font-size: 11px; cursor: pointer; }
 .chartSummary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 8px 0 10px; }
 .chartSummary strong { color: #0f172a; font-size: 28px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1; }
 .chartSummary span { color: #64748b; font-size: 12px; }
@@ -214,7 +214,8 @@
   .chartControls, .chartDates { align-items: stretch; flex-direction: column; }
   .metricToggle { width: fit-content; max-width: 100%; }
   .chartDates { display: grid; grid-template-columns: minmax(0, 1fr); }
-  .dateSeparator { align-self: center; min-height: 0; }
+  .dateField { justify-content: space-between; min-width: 0; }
+  .dateSeparator { display: none; }
   .dateParts { flex-wrap: nowrap; }
   .dateParts select { flex: 1 1 auto; }
   .dateParts select { min-height: 40px; }

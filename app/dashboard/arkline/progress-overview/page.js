@@ -13,6 +13,7 @@ import {
 import MaterialInspectionModal from './material-inspection-modal'
 import SalesSnapshot from './sales-snapshot'
 import InventoryDifference from './inventory-difference'
+import EndorsementSnapshot from './endorsement-snapshot'
 import { printMaterialInspectionPdf } from './print-material-inspection'
 import { appendPdfPages } from './cmt-inspection-pdf'
 
@@ -2155,6 +2156,8 @@ export default function ArklineProgressOverviewPage() {
   const [showInventoryDifference, setShowInventoryDifference] = useState(false)
   const [inventorySearch, setInventorySearch] = useState('')
   const [salesSearch, setSalesSearch] = useState('')
+  const [endorsementSearch, setEndorsementSearch] = useState('')
+  const [endorsementRefresh, setEndorsementRefresh] = useState(0)
   const [salesRefreshKey, setSalesRefreshKey] = useState(0)
   const [salesLastRefresh, setSalesLastRefresh] = useState(null)
   const [inventoryCategoryFilter, setInventoryCategoryFilter] = useState('')
@@ -2255,6 +2258,7 @@ export default function ArklineProgressOverviewPage() {
       if (current === 'products' && access.progressProducts) return current
       if (current === 'inventory' && access.progressInventory) return current
       if (current === 'sales' && role === 'admin') return current
+      if (current === 'endorsement' && role === 'admin') return current
       if (!current && requestedView === 'sales' && role === 'admin') return 'sales'
       if (access.progressKanban) return 'kanban'
       if (access.progressMaterials) return 'materials'
@@ -2712,6 +2716,7 @@ export default function ArklineProgressOverviewPage() {
   }, [updateReasons])
 
   function handleClearFilters() {
+    if (view === 'endorsement') { setEndorsementSearch(''); return }
     if (view === 'sales') {
       setSalesSearch('')
       return
@@ -2729,6 +2734,7 @@ export default function ArklineProgressOverviewPage() {
   }
 
   async function handleRefresh() {
+    if (view === 'endorsement') { setEndorsementRefresh(value => value + 1); return }
     if (view === 'sales') {
       setSalesLastRefresh(null)
       setSalesRefreshKey(current => current + 1)
@@ -5495,6 +5501,11 @@ export default function ArklineProgressOverviewPage() {
                   </button>
                 ) : null}
                 {role === 'admin' ? (
+                  <button type="button" aria-label="Endorsement Snapshot" data-view-label="Endorsement Snapshot" className={`${styles.segmentButton} ${view === 'endorsement' ? styles.segmentButtonActive : ''}`.trim()} onClick={() => setView('endorsement')}>
+                    <svg viewBox="0 0 24 24" aria-hidden="true" className={styles.calendarIcon}><path d="M12 20s-8-4.5-8-10a4.5 4.5 0 0 1 8-3 4.5 4.5 0 0 1 8 3c0 5.5-8 10-8 10Z" fill="none" stroke="currentColor" strokeWidth="1.7" /></svg>
+                  </button>
+                ) : null}
+                {role === 'admin' ? (
                   <button
                     type="button"
                     aria-label="Sales snapshot view"
@@ -5512,7 +5523,7 @@ export default function ArklineProgressOverviewPage() {
 
           <div className={styles.toolbar}>
             <div className={styles.filterCluster}>
-              {view === 'sales' ? <div className={styles.filterField}>
+              {view === 'endorsement' ? <div className={styles.filterField}><span>Search Item</span><input className={styles.input} value={endorsementSearch} onChange={event => setEndorsementSearch(event.target.value)} placeholder="Type SKU / product name" /></div> : view === 'sales' ? <div className={styles.filterField}>
                 <span>Search Item</span>
                 <input className={styles.input} value={salesSearch} onChange={(event) => setSalesSearch(event.target.value)} placeholder="Search product name" />
               </div> : view !== 'inventory' ? <div className={styles.filterField}>
@@ -5534,7 +5545,7 @@ export default function ArklineProgressOverviewPage() {
                 <button type="button" className={styles.secondaryButton} onClick={() => void handleRefresh()} disabled={loading}>
                   {loading ? 'Refreshing...' : 'Refresh'}
                 </button>
-                {role === 'admin' && view !== 'inventory' && view !== 'sales' ? (
+                {role === 'admin' && view !== 'inventory' && view !== 'sales' && view !== 'endorsement' ? (
                   <Link className={styles.powerBiButton} href="/arkline-power-bi">
                     BI Report
                   </Link>
@@ -5552,8 +5563,10 @@ export default function ArklineProgressOverviewPage() {
 
         {accessLoading || !view ? (
           <div className={styles.emptyColumn}>Loading progress snapshot...</div>
-        ) : loading && view !== 'sales' ? (
+        ) : loading && view !== 'sales' && view !== 'endorsement' ? (
           <div className={styles.emptyColumn}>Loading progress snapshot...</div>
+        ) : view === 'endorsement' && role === 'admin' ? (
+          <EndorsementSnapshot search={endorsementSearch} refreshVersion={endorsementRefresh} onUpdated={setLastRefresh} />
         ) : view === 'sales' && role === 'admin' ? (
           <SalesSnapshot key={salesRefreshKey} search={salesSearch} onUpdated={setSalesLastRefresh} />
         ) : view === 'kanban' ? (
