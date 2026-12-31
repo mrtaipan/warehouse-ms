@@ -2258,16 +2258,17 @@ export default function ArklineProgressOverviewPage() {
       if (current === 'products' && access.progressProducts) return current
       if (current === 'inventory' && access.progressInventory) return current
       if (current === 'sales' && role === 'admin') return current
-      if (current === 'endorsement' && role === 'admin') return current
+      if (current === 'endorsement' && access.progressEndorsement) return current
       if (!current && requestedView === 'sales' && role === 'admin') return 'sales'
       if (access.progressKanban) return 'kanban'
       if (access.progressMaterials) return 'materials'
       if (access.progressCalendar) return 'calendar'
       if (access.progressProducts) return 'products'
       if (access.progressInventory) return 'inventory'
+      if (access.progressEndorsement) return 'endorsement'
       return current
     })
-  }, [access.progressCalendar, access.progressInventory, access.progressKanban, access.progressMaterials, access.progressProducts, accessLoading, isExternalView, requestedView, role])
+  }, [access.progressCalendar, access.progressInventory, access.progressEndorsement, access.progressKanban, access.progressMaterials, access.progressProducts, accessLoading, isExternalView, requestedView, role])
 
   useEffect(() => {
     void refreshRows()
@@ -5500,7 +5501,7 @@ export default function ArklineProgressOverviewPage() {
                     <InventoryIcon />
                   </button>
                 ) : null}
-                {role === 'admin' ? (
+                {access.progressEndorsement ? (
                   <button type="button" aria-label="Endorsement Snapshot" data-view-label="Endorsement Snapshot" className={`${styles.segmentButton} ${view === 'endorsement' ? styles.segmentButtonActive : ''}`.trim()} onClick={() => setView('endorsement')}>
                     <svg viewBox="0 0 24 24" aria-hidden="true" className={styles.calendarIcon}><path d="M12 20s-8-4.5-8-10a4.5 4.5 0 0 1 8-3 4.5 4.5 0 0 1 8 3c0 5.5-8 10-8 10Z" fill="none" stroke="currentColor" strokeWidth="1.7" /></svg>
                   </button>
@@ -5565,8 +5566,8 @@ export default function ArklineProgressOverviewPage() {
           <div className={styles.emptyColumn}>Loading progress snapshot...</div>
         ) : loading && view !== 'sales' && view !== 'endorsement' ? (
           <div className={styles.emptyColumn}>Loading progress snapshot...</div>
-        ) : view === 'endorsement' && role === 'admin' ? (
-          <EndorsementSnapshot search={endorsementSearch} refreshVersion={endorsementRefresh} onUpdated={setLastRefresh} />
+        ) : view === 'endorsement' && access.progressEndorsement ? (
+          <EndorsementSnapshot canRegister={access.progressEndorsementAdd} search={endorsementSearch} refreshVersion={endorsementRefresh} onUpdated={setLastRefresh} />
         ) : view === 'sales' && role === 'admin' ? (
           <SalesSnapshot key={salesRefreshKey} search={salesSearch} onUpdated={setSalesLastRefresh} />
         ) : view === 'kanban' ? (

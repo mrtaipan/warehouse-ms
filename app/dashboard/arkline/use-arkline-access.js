@@ -35,6 +35,8 @@ const defaultAccess = {
   progressCalendar: false,
   progressProducts: false,
   progressInventory: false,
+  progressEndorsement: false,
+  progressEndorsementAdd: false,
   productionPlanning: false,
   productionOrdersView: false,
   productionOrdersPrint: false,

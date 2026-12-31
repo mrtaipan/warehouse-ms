@@ -192,6 +192,7 @@ const BASE_PERMISSION_GROUPS = [
       { key: 'progress_snapshot.calendar', label: 'Calendar View', description: 'Lihat progress order dalam tampilan kalender.', actions: ['view'] },
       { key: 'progress_snapshot.products', label: 'Product Snapshot', description: 'Lihat progress order dalam tampilan product snapshot.', actions: ['view'] },
       { key: 'progress_snapshot.inventory', label: 'Inventory Snapshot', description: 'Lihat inventory Arkline dalam tampilan snapshot.', actions: ['view'] },
+      { key: 'progress_snapshot.endorsement', label: 'Endorsement Snapshot', description: 'Lihat Endorsement Hub dan daftarkan endorsement serta jenis deliverable.', actions: ['view', 'add'] },
       { key: 'production_planning', label: 'Production Planning', description: 'Pintu masuk halaman production planning Arkline.', actions: ['view'] },
       { key: 'production_planning.production_orders', label: 'Production Orders', codePrefix: 'arkline.production_orders', description: 'Kelola garment purchase order dan planning produksi.', actions: ['view', 'add', 'edit', 'delete', 'print'] },
       { key: 'production_planning.material_fulfillment', label: 'Material Fulfillment', codePrefix: 'arkline.material_fulfillment', description: 'Kelola kebutuhan dan pemenuhan material produksi.', actions: ['view', 'add', 'edit', 'delete'] },
@@ -627,6 +628,8 @@ const DEFAULT_ROLE_BUNDLES = {
     'arkline.progress_snapshot.calendar.view',
     'arkline.progress_snapshot.products.view',
     'arkline.progress_snapshot.inventory.view',
+    'arkline.progress_snapshot.endorsement.view',
+    'arkline.progress_snapshot.endorsement.add',
   ],
   arkline_merchandiser: [
     'dashboard.home.view',
@@ -893,6 +896,8 @@ export function getArklineFeatureAccess(role, permissions = [], isAdmin = false)
       progressProducts: true,
       progressMaterials: true,
       progressInventory: true,
+      progressEndorsement: true,
+      progressEndorsementAdd: true,
       productionPlanning: true,
       productionOrdersView: true,
       productionOrdersAdd: true,
@@ -949,6 +954,8 @@ export function getArklineFeatureAccess(role, permissions = [], isAdmin = false)
       progressProducts: false,
       progressMaterials: false,
       progressInventory: false,
+      progressEndorsement: false,
+      progressEndorsementAdd: false,
       productionPlanning: false,
       productionOrdersView: false,
       productionOrdersAdd: false,
@@ -988,6 +995,7 @@ export function getArklineFeatureAccess(role, permissions = [], isAdmin = false)
   const progressCalendar = buildFeatureAccess('arkline.progress_snapshot.calendar', permissions, isAdmin)
   const progressProducts = buildFeatureAccess('arkline.progress_snapshot.products', permissions, isAdmin)
   const progressInventory = buildFeatureAccess('arkline.progress_snapshot.inventory', permissions, isAdmin)
+  const progressEndorsement = buildFeatureAccess('arkline.progress_snapshot.endorsement', permissions, isAdmin)
   const productionPlanning = buildFeatureAccess('arkline.production_planning', permissions, isAdmin)
   const productionOrders = buildFeatureAccess('arkline.production_orders', permissions, isAdmin)
   const materialFulfillment = buildFeatureAccess('arkline.material_fulfillment', permissions, isAdmin)
@@ -1011,6 +1019,7 @@ export function getArklineFeatureAccess(role, permissions = [], isAdmin = false)
     progressCalendar.view ||
     progressProducts.view ||
     progressInventory.view ||
+    progressEndorsement.view ||
     productionPlanning.view ||
     productionOrders.view ||
     materialFulfillment.view ||
@@ -1026,7 +1035,7 @@ export function getArklineFeatureAccess(role, permissions = [], isAdmin = false)
   else if (directoryBom.view) menuHref = '/dashboard/arkline/directory/bom'
   else if (directorySuppliers.view) menuHref = '/dashboard/arkline/directory/suppliers'
   else if (directoryPurchaseOrders.view) menuHref = '/dashboard/arkline/directory/purchase-orders'
-  else if (progressHome.view || progressKanban.view || progressMaterials.view || progressCalendar.view || progressProducts.view || progressInventory.view) menuHref = '/dashboard/arkline/progress-overview'
+  else if (progressHome.view || progressKanban.view || progressMaterials.view || progressCalendar.view || progressProducts.view || progressInventory.view || progressEndorsement.view) menuHref = '/dashboard/arkline/progress-overview'
   else if (productionPlanning.view || productionOrders.view || materialFulfillment.view) menuHref = '/dashboard/arkline/production-planning'
 
   let financialManagementHref = '/dashboard/arkline/financial-management'
@@ -1058,7 +1067,7 @@ export function getArklineFeatureAccess(role, permissions = [], isAdmin = false)
     directorySuppliersEdit: directorySuppliers.edit,
     directoryPurchaseOrders: directoryPurchaseOrders.view,
     directoryPurchaseOrdersPrint: directoryPurchaseOrders.print,
-    progressOverview: progressHome.view || progressKanban.view || progressMaterials.view || progressCalendar.view || progressProducts.view || progressInventory.view,
+    progressOverview: progressHome.view || progressKanban.view || progressMaterials.view || progressCalendar.view || progressProducts.view || progressInventory.view || progressEndorsement.view,
     progressKanban: progressKanban.view,
     progressKanbanAdd: progressKanban.add,
     progressKanbanEdit: progressKanban.edit,
@@ -1066,6 +1075,8 @@ export function getArklineFeatureAccess(role, permissions = [], isAdmin = false)
     progressCalendar: progressCalendar.view,
     progressProducts: progressProducts.view,
     progressInventory: progressInventory.view,
+    progressEndorsement: progressEndorsement.view,
+    progressEndorsementAdd: progressEndorsement.add,
     productionPlanning: productionPlanning.view || productionOrders.view || materialFulfillment.view,
     productionOrdersView: productionOrders.view,
     productionOrdersAdd: productionOrders.add,
@@ -1411,7 +1422,7 @@ const ROUTE_PERMISSION_MAP = [
   { matcher: (pathname) => pathname.startsWith('/dashboard/arkline/directory/materials'), codes: ['arkline.directory.materials.view'] },
   { matcher: (pathname) => pathname.startsWith('/dashboard/arkline/directory/suppliers'), codes: ['arkline.directory.suppliers.view'] },
   { matcher: (pathname) => pathname.startsWith('/dashboard/arkline/directory/purchase-orders'), codes: ['arkline.directory.purchase_orders.view'] },
-  { matcher: (pathname) => pathname.startsWith('/dashboard/arkline/progress-overview'), codes: ['arkline.progress_snapshot.view', 'arkline.progress_snapshot.kanban.view', 'arkline.progress_snapshot.materials.view', 'arkline.progress_snapshot.calendar.view', 'arkline.progress_snapshot.products.view', 'arkline.progress_snapshot.inventory.view'] },
+  { matcher: (pathname) => pathname.startsWith('/dashboard/arkline/progress-overview'), codes: ['arkline.progress_snapshot.view', 'arkline.progress_snapshot.kanban.view', 'arkline.progress_snapshot.materials.view', 'arkline.progress_snapshot.calendar.view', 'arkline.progress_snapshot.products.view', 'arkline.progress_snapshot.inventory.view', 'arkline.progress_snapshot.endorsement.view'] },
   { matcher: (pathname) => pathname.startsWith('/dashboard/arkline/production-planning/material-fulfillment'), codes: ['arkline.material_fulfillment.view'] },
   { matcher: (pathname) => pathname.startsWith('/dashboard/arkline/production-planning'), codes: ['arkline.production_planning.view', 'arkline.production_orders.view', 'arkline.material_fulfillment.view'] },
   { matcher: (pathname) => pathname === '/dashboard/arkline/financial-management' || pathname.startsWith('/dashboard/arkline/financial-management?'), codes: ['arkline.financial_management.view', 'arkline.financial_management.payment_submission.view'] },

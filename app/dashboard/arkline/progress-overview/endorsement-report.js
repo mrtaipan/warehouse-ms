@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react'
 import { Plus, History } from 'lucide-react'
-import { buildEndorsementReport, endorsementDate, filterFeaturedCategories, endorsementPayments, endorsementPaymentSummary } from '@/lib/arkline-endorsement-report.mjs'
+import { buildContentDeliverableReport, buildEndorsementReport, endorsementDate, filterFeaturedCategories, endorsementPayments, endorsementPaymentSummary } from '@/lib/arkline-endorsement-report.mjs'
 import { startForPeriod, periodKey, periodBoundary, PeriodDateField } from './snapshot-period-controls'
 import shared from './progress-overview.module.css'
 import sales from './sales-snapshot.module.css'
@@ -32,6 +32,8 @@ function PaymentSummary({ record }) {
 export default function EndorsementReport({ records, catalog = [], catalogLoading = false, catalogError = '', search = '', onRegister }) {
   const [view, setView] = useState('products')
   const [productMetric, setProductMetric] = useState('qty')
+  const [deliverableMetric, setDeliverableMetric] = useState('frequency')
+  const deliverableLabels = { frequency: 'Frequency', allocatedFee: 'Endorsement Fee' }
   const [productCategory, setProductCategory] = useState('')
   const productLabels = { qty: 'Quantity', productValue: 'Product Value', allocatedFee: 'Endorsement Fee', totalValue: 'Total Value' }
   const [partnerMetric, setPartnerMetric] = useState('frequency')
@@ -51,6 +53,10 @@ export default function EndorsementReport({ records, catalog = [], catalogLoadin
   const history = useRef(null)
   const dialog = useRef(null)
   const report = buildEndorsementReport(records, from, to)
+  const deliverables = buildContentDeliverableReport(report.records, search)
+    .sort((a, b) => b[deliverableMetric] - a[deliverableMetric] || a.code.localeCompare(b.code))
+  const deliverableMaximum = Math.max(1, ...deliverables.map(item => item[deliverableMetric]))
+  const deliverableTotal = deliverables.reduce((sum, item) => sum + item[deliverableMetric], 0)
   const categoryFilters = filterFeaturedCategories(report.products, catalog, productCategory)
   const products = categoryFilters.products.filter(product => `${product.name} ${product.sku}`.toLowerCase().includes(search.trim().toLowerCase())).sort((a, b) => b[productMetric] - a[productMetric] || a.name.localeCompare(b.name))
   const maximum = Math.max(0, ...products.map(product => product[productMetric])) || 1
@@ -77,14 +83,14 @@ export default function EndorsementReport({ records, catalog = [], catalogLoadin
   return <>
     <section className={sales.chartCard} aria-label="Endorsement Hub">
       <div className={sales.viewHeader}>
-        <div className={sales.viewPicker}><h3>Endorsement Hub</h3><select aria-label="Endorsement view" value={view} onChange={event => setView(event.target.value)}><option value="products">Featured Products</option><option value="partners">KOL Partners</option></select></div>
+        <div className={sales.viewPicker}><h3>Endorsement Hub</h3><select aria-label="Endorsement view" value={view} onChange={event => setView(event.target.value)}><option value="products">Featured Products</option><option value="partners">KOL Partners</option><option value="deliverables">Content Deliverables</option></select></div>
         <div className={sales.chartControls}>
           {view === 'products' && <div className={styles.compactCategory}><select aria-label="Product Category" disabled={catalogLoading || Boolean(catalogError)} value={productCategory} onChange={event => setProductCategory(event.target.value)}><option value="">{catalogLoading ? 'Loading...' : 'All categories'}</option>{categoryFilters.categories.map(category => <option key={category} value={category}>{category}</option>)}</select></div>}
           <div className={`${sales.metricToggle} ${styles.periodToggle}`} role="group" aria-label="Endorsement interval">
             {['daily', 'monthly', 'annually'].map(option => <button type="button" key={option} className={period === option ? sales.metricActive : ''} aria-pressed={period === option} onClick={() => setRange({ period: option, fromKey: option === 'daily' ? today : periodKey(startForPeriod(today, option), option), toKey: periodKey(today, option) })}>{option === 'daily' ? 'Day' : option === 'monthly' ? 'Month' : 'Year'}</button>)}
           </div>
           <div className={styles.chartActions}>
-            <button type="button" className={styles.registerIcon} aria-label="Register endorsement" title="Register endorsement" onClick={onRegister}><Plus size={17} /></button>
+            {onRegister && <button type="button" className={styles.registerIcon} aria-label="Register endorsement" title="Register endorsement" onClick={onRegister}><Plus size={17} /></button>}
             <button type="button" className={styles.historyIcon} aria-label="View History" title="View History" onClick={() => { setHistoryPartner(''); setQuery(''); setSku(''); setHistoryFrom(from); setHistoryTo(to); history.current.showModal() }}><History size={17} /></button>
           </div>
           <div className={sales.chartDates}>
@@ -95,7 +101,14 @@ export default function EndorsementReport({ records, catalog = [], catalogLoadin
         </div>
       </div>
       {view === 'products' && catalogError && <p role="alert">Category filter unavailable: {catalogError}</p>}
-      {from > to ? <p role="alert">From must not be later than To.</p> : view === 'partners' ? <>
+      {from > to ? <p role="alert">From must not be later than To.</p> : view === 'deliverables' ? <div className={styles.depthChart} aria-label={`Content deliverable ${deliverableLabels[deliverableMetric]}`}>
+        <div className={styles.chartAxis}><span>Content Deliverable</span><div className={styles.valueHeader}><select className={styles.valueSelect} aria-label="Content deliverable metric" value={deliverableMetric} onChange={event => setDeliverableMetric(event.target.value)} title="Frequency counts registered content quantity. Fee is allocated by deliverable quantity within each registration.">{Object.entries(deliverableLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><span>/ %</span></div></div>
+        {deliverables.length ? deliverables.map(item => <div className={deliverableMetric === 'frequency' ? styles.depthRow : styles.partnerChartRow} key={item.code}>
+          <div className={styles.barName}><strong title={item.name}>{item.code}</strong><small>{item.name}</small></div>
+          <div className={styles.depthTrack} title={`${item.name}: ${deliverableMetric === 'frequency' ? `${item.frequency.toLocaleString('id-ID')} content units` : money(item.allocatedFee)}`}><div className={styles.depthBar} style={{ width: `${item[deliverableMetric] / deliverableMaximum * 100}%`, minWidth: item[deliverableMetric] > 0 ? '2px' : 0 }} /></div>
+          <span className={styles.chartQuantity}><strong>{deliverableMetric === 'frequency' ? item.frequency.toLocaleString('id-ID') : money(item.allocatedFee)}</strong><small title="Share of displayed deliverables for the selected metric">{deliverableTotal ? (item[deliverableMetric] / deliverableTotal * 100).toFixed(1) : '0.0'}%</small></span>
+        </div>) : <div className={styles.empty}><strong>No content deliverables match this period or search</strong><p>Choose another date range or search by content code or name.</p></div>}
+      </div> : view === 'partners' ? <>
         <div className={styles.partnerMetrics}>
           <div><span>Partnerships</span><strong>{partners.reduce((sum, partner) => sum + partner.frequency, 0).toLocaleString('id-ID')}</strong></div>
           <div><span>Endorsement Fee</span><strong>{money(partners.reduce((sum, partner) => sum + partner.fee, 0))}</strong></div>

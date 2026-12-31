@@ -1,6 +1,57 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildEndorsementReport, endorsementDate, filterFeaturedCategories, endorsementPayments, endorsementPaymentSummary } from '../lib/arkline-endorsement-report.mjs'
+import { buildContentDeliverableReport, buildEndorsementReport, endorsementDate, filterFeaturedCategories, endorsementPayments, endorsementPaymentSummary } from '../lib/arkline-endorsement-report.mjs'
+
+test('content frequency sums registered quantities across types and registrations', () => {
+  const entry = (code, name, qty) => ({ type: { code, name }, qty })
+  const rows = [
+    { deliverable_entries: [entry('VT', 'Video TikTok', 1), entry('IGR', 'Instagram Reels', 2)] },
+    { deliverable_entries: [entry('VT', 'Video TikTok', '3')] },
+    { deliverable_entries: [] },
+  ]
+  assert.deepEqual(buildContentDeliverableReport(rows), [
+    { code: 'VT', name: 'Video TikTok', frequency: 4, allocatedFee: 0 },
+    { code: 'IGR', name: 'Instagram Reels', frequency: 2, allocatedFee: 0 },
+  ])
+  assert.equal(buildContentDeliverableReport(rows, 'reels')[0].frequency, 2)
+  assert.equal(buildContentDeliverableReport(rows, 'vt')[0].frequency, 4)
+  assert.deepEqual(buildContentDeliverableReport(rows, 'missing'), [])
+})
+
+test('content frequency follows the shared Jakarta registration period', () => {
+  const rows = records.map((row, index) => ({ ...row, deliverable_entries: [{ type: { code: 'VT', name: 'Video TikTok' }, qty: index + 1 }] }))
+  const report = buildEndorsementReport(rows, '2026-12-02', '2026-12-02')
+  assert.equal(buildContentDeliverableReport(report.records)[0].frequency, 2)
+})
+
+test('content frequency ignores missing types and invalid quantities', () => {
+  const entries = [0, -1, 0.5, 'invalid', null].map(qty => ({ type: { code: 'VT' }, qty }))
+  assert.deepEqual(buildContentDeliverableReport([{ deliverable_entries: [...entries, { qty: 3 }] }, {}]), [])
+})
+
+test('content fee is allocated by quantity within each registration, including repeat partners', () => {
+  const entry = (code, qty) => ({ type: { code, name: code }, qty })
+  const rows = [
+    { username: '@repeat', endorsement_fee: 3000000, deliverable_entries: [entry('VT', 1), entry('IGR', 2)] },
+    { username: '@repeat', endorsement_fee: 600000, deliverable_entries: [entry('VT', 1)] },
+  ]
+  const result = buildContentDeliverableReport(rows)
+  assert.equal(result.find(item => item.code === 'VT').frequency, 2)
+  assert.equal(result.find(item => item.code === 'VT').allocatedFee, 1600000)
+  assert.equal(result.find(item => item.code === 'IGR').allocatedFee, 2000000)
+  assert.equal(result.reduce((sum, item) => sum + item.allocatedFee, 0), 3600000)
+  assert.equal(buildContentDeliverableReport(rows, 'VT')[0].allocatedFee, 1600000)
+})
+
+test('content fee rounding preserves the registration fee and is independent of entry ordering', () => {
+  const entries = ['VT', 'IGR', 'YC'].map(code => ({ type: { code }, qty: 1 }))
+  const report = values => buildContentDeliverableReport([{ endorsement_fee: 100.01, deliverable_entries: values }])
+  const result = report(entries)
+  assert.equal(result.reduce((sum, item) => sum + Math.round(item.allocatedFee * 100), 0), 10001)
+  assert.deepEqual(result, report([...entries].reverse()))
+  assert.equal(buildContentDeliverableReport([{ endorsement_fee: 0, deliverable_entries: entries }])[0].allocatedFee, 0)
+  assert.deepEqual(buildContentDeliverableReport([{ endorsement_fee: 100, deliverable_entries: [] }]), [])
+})
 
 const records = [
   { id: '1', username: 'one', created_at: '2026-12-01T16:59:59Z', items: [{ sku: 'A', product_name: 'Alpha', qty: 2 }, { sku: 'A', product_name: 'Alpha', qty: 3 }] },

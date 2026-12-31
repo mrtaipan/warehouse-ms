@@ -35,7 +35,7 @@ const stepFields = [
   ['invoice', 'paymentAmount', 'category', 'account', 'bank', 'accountNumber'],
 ]
 
-export default function EndorsementSnapshot({ search = '', refreshVersion = 0, onUpdated }) {
+export default function EndorsementSnapshot({ canRegister = false, search = '', refreshVersion = 0, onUpdated }) {
   const [masters, setMasters] = useState({ products: [], couriers: [], services: [], categories: [] })
   const [masterLoading, setMasterLoading] = useState(true)
   const [masterError, setMasterError] = useState('')
@@ -88,6 +88,11 @@ export default function EndorsementSnapshot({ search = '', refreshVersion = 0, o
           }
           return rows.filter(row => row.sku_induk).map(row => ({ sku: row.sku_induk, name: row.nama_produk || row.sku_induk, active: row.is_active !== false, category: row.kategori_produk || '', procurementCategory: row.kategori_pengadaan || '' }))
         }
+        if (!canRegister) {
+          const products = await catalog()
+          if (!cancelled) setMasters({ products, couriers: [], services: [], categories: [] })
+          return
+        }
         const [products, couriers, services, categories] = await Promise.all([
           catalog(),
           client.from('delivery_courier').select('id, nama').neq('is_active', false).order('nama'),
@@ -104,7 +109,7 @@ export default function EndorsementSnapshot({ search = '', refreshVersion = 0, o
     }
     void load()
     return () => { cancelled = true }
-  }, [loadAttempt])
+  }, [loadAttempt, canRegister])
   const products = masters.products.filter(product => product.active)
   const usernameSuggestions = endorsementUsernameSuggestions(records)
   const dialog = useRef(null)
@@ -118,6 +123,7 @@ export default function EndorsementSnapshot({ search = '', refreshVersion = 0, o
   const [itemError, setItemError] = useState('')
   const endorsementCategory = masters.categories.find(category => ['KOL/ENDORSE', 'KOL/ENDORSED'].includes(String(category.name || '').replace(/\s+/g, '').toUpperCase()))
   async function submit() {
+    if (!canRegister) return
     if (saving) return
     setSaveError('')
     if (!requestRef.current) {
@@ -182,7 +188,7 @@ export default function EndorsementSnapshot({ search = '', refreshVersion = 0, o
     {success && <p role="status">{success}</p>}
     {recordsError && <p role="alert">{recordsError}</p>}
     {recordsLoading && <p role="status">Loading endorsements...</p>}
-    <EndorsementReport records={records} catalog={masters.products} catalogLoading={masterLoading} catalogError={masterError} search={search} onRegister={() => { setStep(requestRef.current ? stepCount - 1 : 0); dialog.current.showModal() }} />
+    <EndorsementReport records={records} catalog={masters.products} catalogLoading={masterLoading} catalogError={masterError} search={search} onRegister={canRegister ? () => { setStep(requestRef.current ? stepCount - 1 : 0); dialog.current.showModal() } : undefined} />
     <dialog ref={dialog} className={styles.modal} aria-labelledby="endorsement-title" onCancel={event => { if (saving) event.preventDefault() }}>
         <div className={styles.modalHeader}><div className={styles.identity}><p>ARKLINE ENDORSEMENT</p><h3 id="endorsement-title">Registration</h3></div>
         <div className={styles.wizardProgress}>
