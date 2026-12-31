@@ -89,7 +89,7 @@ export default function InventoryDifference({ rows, search, category, procuremen
   }, [products, search, category, procurement, size, sort])
 
   if (state.status === 'loading') return <div className={inventoryStyles.inventoryEmptyState} role="status">
-    Loading Shopee stock{state.pages ? ' · ' + state.pages + ' page(s)' : ''}...
+    Loading inventory data{state.pages ? ' · ' + state.pages + ' page(s)' : ''}...
   </div>
   if (state.status === 'error') return <div className={inventoryStyles.inventoryEmptyState} role="alert">
     {state.error} <button type="button" onClick={() => setAttempt(value => value + 1)}>Retry</button>
@@ -120,7 +120,7 @@ export default function InventoryDifference({ rows, search, category, procuremen
   return <div className={styles.wrap}>
     <div className={inventoryStyles.inventoryTableWrap}>
       <table className={`${inventoryStyles.inventoryTable} ${inventoryStyles.inventoryMatrixTable}`}
-        aria-label="Inventory difference, WMS minus Shopee">
+        aria-label="Inventory difference, WMS minus marketplace stock">
         <thead><tr>
           <th aria-sort={sortAria('name')}>{sortHeader('name', 'Product Name')}</th>
           {comparison.sizes.map(s => <th key={s} className={inventoryStyles.inventoryQtyCell} aria-sort={sortAria('size:' + s)}>
@@ -133,9 +133,17 @@ export default function InventoryDifference({ rows, search, category, procuremen
           const total = differenceTotal(product, size)
           return <tr key={product.sku}>
             <td title={product.sku}><strong>{product.name}</strong></td>
-            {cells.map((value, i) => <td key={comparison.sizes[i]} className={inventoryStyles.inventoryQtyCell}>
+            {cells.map((value, i) => {
+              const cell = product.sizes.get(comparison.sizes[i])
+              const exceptionClass = cell?.wms > 0 && cell?.shopee === 0
+                ? inventoryStyles.inventoryDifferenceWmsOnly
+                : cell?.wms === 0 && cell?.shopee > 0
+                  ? inventoryStyles.inventoryDifferenceShopeeOnly
+                  : ''
+              return <td key={comparison.sizes[i]} className={`${inventoryStyles.inventoryQtyCell} ${exceptionClass}`.trim()}>
               <span className={tone(value)}>{signed(value)}</span>
-            </td>)}
+            </td>
+            })}
             <td className={inventoryStyles.inventoryQtyCell}>{total === 0 ? '0' : signed(total)}</td>
           </tr>
         })}</tbody>
@@ -145,7 +153,13 @@ export default function InventoryDifference({ rows, search, category, procuremen
         </tr></tfoot>
       </table>
     </div>
-    <p className={styles.note}>+ : WMS lebih banyak dari Shopee. - : WMS lebih sedikit dari Shopee. Kosong: sama atau tidak tersedia.</p>
+    <div className={styles.legend}>
+      <span><i className={styles.wmsOnlySwatch} aria-hidden="true" /> WMS-only stock</span>
+      <span className={styles.separator} aria-hidden="true">|</span>
+      <span><i className={styles.shopeeOnlySwatch} aria-hidden="true" /> Marketplace-only stock</span>
+      <span className={styles.separator} aria-hidden="true">|</span>
+      <span className={styles.note}>+ WMS surplus · − WMS shortage · Blank: matched or unavailable</span>
+    </div>
   </div>
 }
 

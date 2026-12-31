@@ -78,7 +78,9 @@ export async function GET(request) {
       : reply({ status: 'ok', ...data })
   }
   if (params.get('mode') === 'product-trends') {
-    const { data, error } = await db.rpc('shopee_top_product_trends', args)
+    const period = params.get('period')
+    if (!['daily', 'monthly', 'annually'].includes(period)) return reply({ status: 'invalid_period' }, 400)
+    const { data, error } = await db.rpc('shopee_top_product_trends', { ...args, p_period: period })
     if (error) return cacheError(error)
     if (!Array.isArray(data?.products) || !Array.isArray(data?.points)) {
       return reply({ status: 'cache_unavailable' }, 502)

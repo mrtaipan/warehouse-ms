@@ -721,6 +721,40 @@ async function loadInventorySnapshotRows() {
   })
 }
 
+async function loadMaterialInventoryRows() {
+  const [receipts, items, packagingBox] = await Promise.all([
+    supabase.from('arkline_po_material_receipts').select('id, material_po_ordered_item_id, received_qty'),
+    supabase.from('arkline_po_material_ordered_items').select('id, material_id, material_name_snapshot, size_variant, color_variant, unit'),
+    supabase.from('packaging_items').select('id, qty, unit').eq('name', 'Arkline Packaging Box').maybeSingle(),
+  ])
+  if (receipts.error) throw new Error(receipts.error.message)
+  if (items.error) throw new Error(items.error.message)
+  if (packagingBox.error) throw new Error(packagingBox.error.message)
+  const itemById = new Map((items.data || []).map((item) => [String(item.id), item]))
+  const materialRows = (receipts.data || []).flatMap((receipt) => {
+    const item = itemById.get(String(receipt.material_po_ordered_item_id || ''))
+    if (!item || Number(receipt.received_qty || 0) <= 0) return []
+    if (String(item.material_name_snapshot || '').trim().toUpperCase() === 'BOX ARKLINE') return []
+    const name = [item.material_name_snapshot, item.color_variant, item.size_variant].filter(Boolean).join(' / ')
+    return [{
+      id: receipt.id,
+      sku_id: item.material_id || name,
+      item_name: name,
+      size: String(item.unit || 'UNIT').trim().toUpperCase(),
+      qty: Number(receipt.received_qty),
+    }]
+  })
+  if (!packagingBox.data) throw new Error('Arkline Packaging Box balance was not found in Packaging Supplies.')
+  const boxMaterial = (items.data || []).find((item) => String(item.material_name_snapshot || '').trim().toUpperCase() === 'BOX ARKLINE')
+  return [...materialRows, {
+    id: `packaging-item:${packagingBox.data.id}`,
+    sku_id: boxMaterial?.material_id || 'BOX ARKLINE',
+    item_name: 'BOX ARKLINE',
+    size: String(packagingBox.data.unit || 'PCS').trim().toUpperCase(),
+    qty: Number(packagingBox.data.qty || 0),
+  }]
+}
+
 async function loadMaterialProgressRows() {
   const [
     { data: headerData, error: headerError },
@@ -2143,6 +2177,8 @@ export default function ArklineProgressOverviewPage() {
   const requestedPoId = String(searchParams.get('po') || '').trim().toUpperCase()
   const requestedView = searchParams.get('view')
   const [view, setView] = useState('')
+  const [productionType, setProductionType] = useState('garment')
+  const [productionLayout, setProductionLayout] = useState('kanban')
   const [monthDate, setMonthDate] = useState(() => new Date())
   const [lastRefresh, setLastRefresh] = useState(() => new Date())
   const [productFilter, setProductFilter] = useState('')
@@ -2152,7 +2188,10 @@ export default function ArklineProgressOverviewPage() {
   const [poRows, setPoRows] = useState([])
   const [materialRows, setMaterialRows] = useState([])
   const [inventoryRows, setInventoryRows] = useState([])
+  const [materialInventoryRows, setMaterialInventoryRows] = useState([])
+  const [inventoryType, setInventoryType] = useState('garment')
   const [inventoryError, setInventoryError] = useState('')
+  const [materialInventoryError, setMaterialInventoryError] = useState('')
   const [showInventoryDifference, setShowInventoryDifference] = useState(false)
   const [inventorySearch, setInventorySearch] = useState('')
   const [salesSearch, setSalesSearch] = useState('')
@@ -2247,6 +2286,8 @@ export default function ArklineProgressOverviewPage() {
     if (accessLoading) return
 
     if (isExternalView) {
+      setProductionType('garment')
+      setProductionLayout('kanban')
       setView('kanban')
       return
     }
@@ -2269,6 +2310,30 @@ export default function ArklineProgressOverviewPage() {
       return current
     })
   }, [access.progressCalendar, access.progressInventory, access.progressEndorsement, access.progressKanban, access.progressMaterials, access.progressProducts, accessLoading, isExternalView, requestedView, role])
+
+  function selectProductionLayout(layout, type = productionType) {
+    setProductionType(type)
+    setProductionLayout(layout)
+    setView(layout === 'kanban' && type === 'material' ? 'materials' : layout)
+  }
+
+  function openProductionSnapshot() {
+    const type = access.progressKanban || !access.progressMaterials ? 'garment' : 'material'
+    const layout = access.progressKanban || access.progressMaterials ? 'kanban' : access.progressCalendar ? 'calendar' : 'products'
+    selectProductionLayout(layout, type)
+  }
+
+  useEffect(() => {
+    if (view === 'materials') {
+      setProductionType('material')
+      setProductionLayout('kanban')
+    } else if (view === 'kanban') {
+      setProductionType('garment')
+      setProductionLayout('kanban')
+    } else if (view === 'calendar' || view === 'products') {
+      setProductionLayout(view)
+    }
+  }, [view])
 
   useEffect(() => {
     void refreshRows()
@@ -2358,11 +2423,12 @@ export default function ArklineProgressOverviewPage() {
     setLoadError('')
 
     try {
-      const [rows, reasons, materialResult, inventoryResult] = await Promise.all([
+      const [rows, reasons, materialResult, inventoryResult, materialInventoryResult] = await Promise.all([
         loadSnapshotRows(),
         loadUpdateReasons(),
         loadMaterialProgressRows().catch((error) => ({ __error: error })),
         loadInventorySnapshotRows().catch((error) => ({ __error: error })),
+        loadMaterialInventoryRows().catch((error) => ({ __error: error })),
       ])
       setPoRows(rows)
       setUpdateReasons(reasons)
@@ -2377,6 +2443,13 @@ export default function ArklineProgressOverviewPage() {
       } else {
         setInventoryRows(inventoryResult)
         setInventoryError('')
+      }
+      if (materialInventoryResult?.__error) {
+        setMaterialInventoryRows([])
+        setMaterialInventoryError(materialInventoryResult.__error.message || 'Could not load material receipts.')
+      } else {
+        setMaterialInventoryRows(materialInventoryResult)
+        setMaterialInventoryError('')
       }
       setLastRefresh(new Date())
     } catch (error) {
@@ -2434,7 +2507,7 @@ export default function ArklineProgressOverviewPage() {
 
   const calendarItemsInMonth = useMemo(
     () =>
-      [...filteredRows.flatMap((item) => {
+      [...(productionType === 'garment' ? filteredRows : []).flatMap((item) => {
         if (item.status === 'Completed') {
           return []
         }
@@ -2468,7 +2541,7 @@ export default function ArklineProgressOverviewPage() {
           updatedDate: entry.displayDate,
         }))
       }), ...Array.from(
-        filteredMaterialRows.reduce((map, row) => {
+        (productionType === 'material' ? filteredMaterialRows : []).reduce((map, row) => {
           if (row.status !== 'Ordered') return map
           const displayDate = row.updatedDeliveryDate || row.requestDeliveryDate
           if (!displayDate || !sameMonth(parseIso(displayDate), monthDate)) return map
@@ -2493,8 +2566,30 @@ export default function ArklineProgressOverviewPage() {
           return map
         }, new Map()).values()
       )],
-    [filteredRows, filteredMaterialRows, monthDate]
+    [filteredRows, filteredMaterialRows, monthDate, productionType]
   )
+
+  const openMaterialSnapshot = useMemo(() => {
+    const byPo = new Map()
+    filteredMaterialRows.filter((row) => row.status === 'Ordered').forEach((row) => {
+      const key = String(row.poNumber || '').trim().toUpperCase()
+      if (key && !byPo.has(key)) byPo.set(key, buildMaterialProgressPo(row, materialRows))
+    })
+    const products = new Map()
+    for (const po of byPo.values()) {
+      for (const entry of po.productEntries) {
+        if (entry.status === 'Completed' || entry.remainingQty <= 0) continue
+        const key = `${entry.productName}::${entry.sku}`
+        if (!products.has(key)) products.set(key, { key, productName: entry.productName, sku: entry.sku, totalQty: 0, poIds: [], sizeSummary: [] })
+        const product = products.get(key)
+        product.totalQty += entry.remainingQty
+        if (!product.poIds.includes(po.poId)) product.poIds.push(po.poId)
+        product.poCount = product.poIds.length
+      }
+    }
+    const list = [...products.values()].sort((a, b) => b.totalQty - a.totalQty || a.productName.localeCompare(b.productName))
+    return { products: list, totalProducts: list.length, totalOpenPo: new Set(list.flatMap((p) => p.poIds)).size, totalQty: list.reduce((sum, p) => sum + p.totalQty, 0) }
+  }, [filteredMaterialRows, materialRows])
 
   const boardItemsByStatus = useMemo(
     () =>
@@ -2652,15 +2747,16 @@ export default function ArklineProgressOverviewPage() {
 
   const inventorySnapshot = useMemo(() => {
     const search = inventorySearch.trim().toUpperCase()
-    const filtered = inventoryRows.filter((row) => {
+    const typeRows = inventoryType === 'material' ? materialInventoryRows : inventoryRows
+    const filtered = typeRows.filter((row) => {
       const matchesSearch = !search || [row.item_name, row.sku_id, row.source_variant_code, row.brand_code, row.notes]
         .join(' ')
         .toUpperCase()
         .includes(search)
       return matchesSearch
-        && (!inventoryCategoryFilter || row.categoryLabel === inventoryCategoryFilter)
-        && (!inventoryProcurementCategoryFilter || row.procurementCategory === inventoryProcurementCategoryFilter)
-        && (!inventorySizeFilter || String(row.size || 'NO SIZE').trim().toUpperCase() === inventorySizeFilter)
+        && (inventoryType === 'material' || !inventoryCategoryFilter || row.categoryLabel === inventoryCategoryFilter)
+        && (inventoryType === 'material' || !inventoryProcurementCategoryFilter || row.procurementCategory === inventoryProcurementCategoryFilter)
+        && (inventoryType === 'material' || !inventorySizeFilter || String(row.size || 'NO SIZE').trim().toUpperCase() === inventorySizeFilter)
     })
     const grouped = new Map()
     filtered.forEach((row) => {
@@ -2690,19 +2786,19 @@ export default function ArklineProgressOverviewPage() {
       sizes,
       totalQty: models.reduce((sum, model) => sum + model.qty, 0),
       skuCount: models.length,
-      categories: [...new Set(inventoryRows.map((row) => row.categoryLabel).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
-      procurementCategories: [...new Set(inventoryRows
+      categories: [...new Set(typeRows.map((row) => row.categoryLabel).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+      procurementCategories: [...new Set(typeRows
         .filter((row) => !inventoryCategoryFilter || row.categoryLabel === inventoryCategoryFilter)
         .map((row) => row.procurementCategory)
         .filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
       availableSizes: [
-        ...RECEIPT_SIZE_ORDER.filter((size) => inventoryRows.some((row) => String(row.size || '').trim().toUpperCase() === size)),
-        ...[...new Set(inventoryRows.map((row) => String(row.size || 'NO SIZE').trim().toUpperCase()))]
+        ...RECEIPT_SIZE_ORDER.filter((size) => typeRows.some((row) => String(row.size || '').trim().toUpperCase() === size)),
+        ...[...new Set(typeRows.map((row) => String(row.size || 'NO SIZE').trim().toUpperCase()))]
           .filter((size) => !INVENTORY_SIZE_ORDER.has(size))
           .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
       ],
     }
-  }, [inventoryRows, inventorySearch, inventoryCategoryFilter, inventoryProcurementCategoryFilter, inventorySizeFilter, inventorySort])
+  }, [inventoryRows, materialInventoryRows, inventoryType, inventorySearch, inventoryCategoryFilter, inventoryProcurementCategoryFilter, inventorySizeFilter, inventorySort])
 
   const availableUpdateReasons = useMemo(() => {
     if (updateReasons.length) return updateReasons
@@ -2864,6 +2960,8 @@ export default function ArklineProgressOverviewPage() {
     if (!targetPo) return
 
     setView('kanban')
+    setProductionType('garment')
+    setProductionLayout('kanban')
     setOpenedPoParam(requestedPoId)
     void openPoDetail(targetPo)
   }, [canOpenKanbanDetail, filteredRows, loading, openedPoParam, requestedPoId])
@@ -5443,7 +5541,7 @@ export default function ArklineProgressOverviewPage() {
 
   return (
     <div className={`${shellStyles.page} ${styles.page}`.trim()}>
-      <section className={view === 'kanban' ? styles.scheduleShell : styles.timelineShell}>
+      <section className={view === 'kanban' || view === 'materials' ? styles.scheduleShell : styles.timelineShell}>
         <div className={styles.scheduleHeader}>
           <div className={styles.scheduleTitleWrap}>
             <div>
@@ -5452,44 +5550,17 @@ export default function ArklineProgressOverviewPage() {
             </div>
             {!isExternalView ? (
               <div className={styles.segmented}>
-                {access.progressKanban ? (
+                {access.progressKanban || access.progressMaterials || access.progressCalendar || access.progressProducts ? (
                 <button
                   type="button"
-                  aria-label="Production progress"
-                  data-view-label="Kanban"
-                  className={`${styles.segmentButton} ${view === 'kanban' ? styles.segmentButtonActive : ''}`.trim()}
-                  onClick={() => setView('kanban')}
+                  aria-label="Production Snapshot"
+                  data-view-label="Production Snapshot"
+                  className={`${styles.segmentButton} ${!['inventory', 'sales', 'endorsement'].includes(view) ? styles.segmentButtonActive : ''}`.trim()}
+                  onClick={openProductionSnapshot}
                 >
                   <KanbanIcon />
                 </button>
                 ) : null}
-                {access.progressMaterials ? <button
-                  type="button"
-                  aria-label="Material progress view"
-                  data-view-label="Material Progress"
-                  className={`${styles.segmentButton} ${view === 'materials' ? styles.segmentButtonActive : ''}`.trim()}
-                  onClick={() => setView('materials')}
-                >
-                  <MaterialStackIcon />
-                </button> : null}
-                {access.progressCalendar ? <button
-                  type="button"
-                  aria-label="Calendar view"
-                  data-view-label="Calendar View"
-                  className={`${styles.segmentButton} ${view === 'calendar' ? styles.segmentButtonActive : ''}`.trim()}
-                  onClick={() => setView('calendar')}
-                >
-                  <CalendarIcon />
-                </button> : null}
-                {access.progressProducts ? <button
-                  type="button"
-                  aria-label="Product snapshot view"
-                  data-view-label="Product Snapshot"
-                  className={`${styles.segmentButton} ${view === 'products' ? styles.segmentButtonActive : ''}`.trim()}
-                  onClick={() => setView('products')}
-                >
-                  <ProductListIcon />
-                </button> : null}
                 {access.progressInventory ? (
                   <button
                     type="button"
@@ -5546,7 +5617,7 @@ export default function ArklineProgressOverviewPage() {
                 <button type="button" className={styles.secondaryButton} onClick={() => void handleRefresh()} disabled={loading}>
                   {loading ? 'Refreshing...' : 'Refresh'}
                 </button>
-                {role === 'admin' && view !== 'inventory' && view !== 'sales' && view !== 'endorsement' ? (
+                {role === 'admin' && !['inventory', 'sales', 'endorsement'].includes(view) ? (
                   <Link className={styles.powerBiButton} href="/arkline-power-bi">
                     BI Report
                   </Link>
@@ -5560,11 +5631,28 @@ export default function ArklineProgressOverviewPage() {
               </div>
             </div>
           </div>
+          {!isExternalView && !['inventory', 'sales', 'endorsement'].includes(view) && view ? <div className={styles.productionControls}>
+            <div className={styles.filterField}>
+              <span>Production Type</span>
+              <div className={styles.typeToggle} role="group" aria-label="Production Type">
+                {access.progressKanban && <button type="button" aria-pressed={productionType === 'garment'} onClick={() => selectProductionLayout(productionLayout, 'garment')}>Garment</button>}
+                {access.progressMaterials && <button type="button" aria-pressed={productionType === 'material'} onClick={() => selectProductionLayout(productionLayout, 'material')}>Material</button>}
+              </div>
+            </div>
+            <label className={styles.filterField}>
+              <span>View</span>
+              <select className={styles.select} value={productionLayout} onChange={(event) => selectProductionLayout(event.target.value)}>
+                {(access.progressKanban || access.progressMaterials) && <option value="kanban">Kanban</option>}
+                {access.progressCalendar && <option value="calendar">Calendar</option>}
+                {access.progressProducts && <option value="products">Product List</option>}
+              </select>
+            </label>
+          </div> : null}
         </div>
 
         {accessLoading || !view ? (
           <div className={styles.emptyColumn}>Loading progress snapshot...</div>
-        ) : loading && view !== 'sales' && view !== 'endorsement' ? (
+        ) : loading && !['sales', 'endorsement'].includes(view) ? (
           <div className={styles.emptyColumn}>Loading progress snapshot...</div>
         ) : view === 'endorsement' && access.progressEndorsement ? (
           <EndorsementSnapshot canRegister={access.progressEndorsementAdd} search={endorsementSearch} refreshVersion={endorsementRefresh} onUpdated={setLastRefresh} />
@@ -5716,7 +5804,18 @@ export default function ArklineProgressOverviewPage() {
           </>
         ) : view === 'inventory' ? (
           <section className={styles.inventorySnapshotShell} aria-label="Inventory snapshot">
+            {inventoryType === 'material' ? <p className={styles.materialInventoryNote}>BOX ARKLINE uses the live Packaging Supplies balance. Other materials use recorded receipts until stock-out tracking is available.</p> : null}
             <div className={styles.inventoryFilters}>
+              <div className={styles.filterField}>
+                <span>Inventory Type</span>
+                <div className={styles.typeToggle} role="group" aria-label="Inventory Type">
+                  {['garment', 'material'].map((type) => <button key={type} type="button" aria-pressed={inventoryType === type} onClick={() => {
+                    setInventoryType(type)
+                    setShowInventoryDifference(false)
+                  }}>{type === 'garment' ? 'Garment' : 'Material'}</button>)}
+                </div>
+              </div>
+              {inventoryType === 'garment' ? <>
               <label className={styles.filterField}>
                 <span>Category</span>
                 <select className={styles.select} value={inventoryCategoryFilter} onChange={(event) => {
@@ -5741,18 +5840,22 @@ export default function ArklineProgressOverviewPage() {
                   {inventorySnapshot.availableSizes.map((size) => <option key={size} value={size}>{size}</option>)}
                 </select>
               </label>
-              <div className={styles.inventoryRecordCount}>{formatNumber(inventorySnapshot.models.length)} SKU(s)</div>
-              {role === 'admin' && <label className={styles.receiptCheckbox}>
+              </> : null}
+              <div className={styles.inventoryRecordCount}>{formatNumber(inventorySnapshot.models.length)} {inventoryType === 'material' ? 'Material(s)' : 'SKU(s)'}</div>
+              {role === 'admin' && inventoryType === 'garment' && <label className={styles.receiptCheckbox}>
                 <input type="checkbox" checked={showInventoryDifference} onChange={(event) => setShowInventoryDifference(event.target.checked)} />
                 Difference
               </label>}
             </div>
-            {inventoryError ? <div className={styles.inventoryEmptyState}>{inventoryError}</div> : role === 'admin' && showInventoryDifference ? <InventoryDifference refreshVersion={lastRefresh.getTime()} rows={inventoryRows} search={inventorySearch} category={inventoryCategoryFilter} procurement={inventoryProcurementCategoryFilter} size={inventorySizeFilter} sort={inventorySort} /> : !inventorySnapshot.models.length ? (
-              <div className={styles.inventoryEmptyState}>{inventoryRows.length ? 'No inventory matches these filters.' : 'No available warehouse inventory found.'}</div>
+            {(inventoryType === 'material' ? materialInventoryError : inventoryError) ? <div className={styles.inventoryEmptyState}>{inventoryType === 'material' ? materialInventoryError : inventoryError}</div> : role === 'admin' && inventoryType === 'garment' && showInventoryDifference ? <InventoryDifference refreshVersion={lastRefresh.getTime()} rows={inventoryRows} search={inventorySearch} category={inventoryCategoryFilter} procurement={inventoryProcurementCategoryFilter} size={inventorySizeFilter} sort={inventorySort} /> : !inventorySnapshot.models.length ? (
+              <div className={styles.inventoryEmptyState}>{(inventoryType === 'material' ? materialInventoryRows : inventoryRows).length ? 'No inventory matches these filters.' : inventoryType === 'material' ? 'No material balance found.' : 'No available warehouse inventory found.'}</div>
             ) : (
               <div className={styles.inventoryTableWrap}>
-                <table className={`${styles.inventoryTable} ${styles.inventoryMatrixTable}`}>
-                   <thead><tr><th aria-sort={inventorySort.key === 'name' ? (inventorySort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}><button type="button" className={styles.inventorySortButton} onClick={() => setInventorySort((current) => ({ key: 'name', direction: current.key === 'name' && current.direction === 'asc' ? 'desc' : 'asc' }))}>Product Name</button></th>{inventorySnapshot.sizes.map((size) => <th key={size} className={styles.inventoryQtyCell}>{size}</th>)}<th className={styles.inventoryQtyCell} aria-sort={inventorySort.key === 'total' ? (inventorySort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}><button type="button" className={styles.inventorySortButton} onClick={() => setInventorySort((current) => ({ key: 'total', direction: current.key === 'total' && current.direction === 'asc' ? 'desc' : 'asc' }))}>Total</button></th></tr></thead>
+                {inventoryType === 'material' ? <table className={`${styles.inventoryTable} ${styles.inventoryMatrixTable}`} aria-label="Current material quantities">
+                  <thead><tr><th><button type="button" className={styles.inventorySortButton} onClick={() => setInventorySort((current) => ({ key: 'name', direction: current.key === 'name' && current.direction === 'asc' ? 'desc' : 'asc' }))}>Material Name</button></th><th>Unit</th><th className={styles.inventoryQtyCell}><button type="button" className={styles.inventorySortButton} onClick={() => setInventorySort((current) => ({ key: 'total', direction: current.key === 'total' && current.direction === 'asc' ? 'desc' : 'asc' }))}>Current Qty</button></th></tr></thead>
+                  <tbody>{inventorySnapshot.models.map((model) => <tr key={model.key}><td><strong>{model.name}</strong></td><td>{[...model.sizeQty.keys()].join(', ')}</td><td className={styles.inventoryQtyCell}>{formatNumber(model.qty)}</td></tr>)}</tbody>
+                </table> : <table className={`${styles.inventoryTable} ${styles.inventoryMatrixTable}`}>
+                   <thead><tr><th aria-sort={inventorySort.key === 'name' ? (inventorySort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}><button type="button" className={styles.inventorySortButton} onClick={() => setInventorySort((current) => ({ key: 'name', direction: current.key === 'name' && current.direction === 'asc' ? 'desc' : 'asc' }))}>{inventoryType === 'material' ? 'Material Name' : 'Product Name'}</button></th>{inventorySnapshot.sizes.map((size) => <th key={size} className={styles.inventoryQtyCell}>{size}</th>)}<th className={styles.inventoryQtyCell} aria-sort={inventorySort.key === 'total' ? (inventorySort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}><button type="button" className={styles.inventorySortButton} onClick={() => setInventorySort((current) => ({ key: 'total', direction: current.key === 'total' && current.direction === 'asc' ? 'desc' : 'asc' }))}>Total</button></th></tr></thead>
                   <tbody>{inventorySnapshot.models.map((model) => (
                     <tr key={model.key}>
                        <td><strong>{model.name}</strong></td>
@@ -5762,6 +5865,7 @@ export default function ArklineProgressOverviewPage() {
                   ))}</tbody>
                   <tfoot><tr><th>Total</th>{inventorySnapshot.sizes.map((size) => <th key={size} className={styles.inventoryQtyCell}>{formatNumber(inventorySnapshot.models.reduce((sum, model) => sum + Number(model.sizeQty.get(size) || 0), 0))}</th>)}<th className={styles.inventoryQtyCell}>{formatNumber(inventorySnapshot.totalQty)}</th></tr></tfoot>
                 </table>
+                }
               </div>
             )}
           </section>
@@ -5770,21 +5874,21 @@ export default function ArklineProgressOverviewPage() {
             <div className={`${styles.modalGrid} ${styles.compactModalGrid}`.trim()}>
               <div className={styles.modalMetric}>
                 <span>Open PO</span>
-                <strong>{formatNumber(openProductSnapshot.totalOpenPo)}</strong>
+                <strong>{formatNumber((productionType === 'material' ? openMaterialSnapshot : openProductSnapshot).totalOpenPo)}</strong>
               </div>
               <div className={styles.modalMetric}>
                 <span>Open Products</span>
-                <strong>{formatNumber(openProductSnapshot.totalProducts)}</strong>
+                <strong>{formatNumber((productionType === 'material' ? openMaterialSnapshot : openProductSnapshot).totalProducts)}</strong>
               </div>
               <div className={styles.modalMetric}>
                 <span>Total Qty</span>
-                <strong>{formatNumber(openProductSnapshot.totalQty)}</strong>
+                <strong>{formatNumber((productionType === 'material' ? openMaterialSnapshot : openProductSnapshot).totalQty)}</strong>
               </div>
             </div>
 
             <div className={styles.productSnapshotList}>
-              {openProductSnapshot.products.length ? (
-                openProductSnapshot.products.map((product) => (
+              {(productionType === 'material' ? openMaterialSnapshot : openProductSnapshot).products.length ? (
+                (productionType === 'material' ? openMaterialSnapshot : openProductSnapshot).products.map((product) => (
                   <div key={product.key} className={styles.productSnapshotCard}>
                     <div className={styles.productSnapshotHead}>
                       <div>
@@ -6636,7 +6740,11 @@ export default function ArklineProgressOverviewPage() {
               </div>
 
               {selectedProductDetail.isMaterialProduct ? (() => {
-                const qcRows = selectedProductDetail.materialQcRows || []
+                const materialReport = getQcSampleReportData({
+                  receipts: selectedProductDetail.receipts || [],
+                  qcRows: selectedProductDetail.materialQcRows || [],
+                }, qcReceiptDateFilter)
+                const qcRows = materialReport.qcRows
                 const adjustments = selectedProductDetail.materialQcAdjustments || []
                 const adjustedRows = qcRows.map((row) => ({
                   ...row,
@@ -6649,7 +6757,7 @@ export default function ArklineProgressOverviewPage() {
                 const qtyB = adjustedRows.reduce((sum, row) => sum + row.adjusted.qtyB, 0)
                 const qtyC = adjustedRows.reduce((sum, row) => sum + row.adjusted.qtyC, 0)
                 const checkedQty = qtyA + qtyB + qtyC
-                const receivedQty = (selectedProductDetail.receipts || []).reduce((sum, row) => sum + Number(row.received_qty || 0), 0)
+                const receivedQty = materialReport.receipts.reduce((sum, row) => sum + Number(row.received_qty || 0), 0)
                 return (
                   <div className={styles.productDetailSection}>
                     <div className={styles.productDetailSectionHead}>
@@ -6663,6 +6771,19 @@ export default function ArklineProgressOverviewPage() {
                     </div>
                     {productDetailSections.qcSampleReport ? (
                       <div className={styles.productDetailRows}>
+                        <div className={styles.filterField}>
+                          <span>Incoming Goods Filter</span>
+                          <details className={styles.qcDateFilterDropdown}>
+                            <summary className={styles.qcDateFilterSummary}><span>{materialReport.selectedOption?.label || 'All Incoming Goods'}</span><ChevronIcon expanded={false} /></summary>
+                            <div className={styles.qcDateFilterMenu} role="group" aria-label="Material incoming goods date filter">
+                              <div className={styles.qcDateFilterGroup}>{materialReport.options.map(option => {
+                                const values = Array.isArray(qcReceiptDateFilter) ? qcReceiptDateFilter : [qcReceiptDateFilter]
+                                const checked = values.includes('all') || values.includes(option.value)
+                                return <label key={option.value} className={`${styles.qcDateFilterOption} ${checked ? styles.qcDateFilterOptionActive : ''}`}><input type="checkbox" checked={checked} onChange={() => handleQcReceiptDateFilterChange(option.value, materialReport.options)} /><span className={styles.qcDateFilterDot} aria-hidden="true" /><span className={styles.qcDateFilterOptionText}>{option.label}</span></label>
+                              })}</div>
+                            </div>
+                          </details>
+                        </div>
                         {qcRows.length ? (
                           <>
                             <div className={`${styles.modalGrid} ${styles.compactModalGrid}`.trim()} style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
@@ -6689,13 +6810,13 @@ export default function ArklineProgressOverviewPage() {
                             </div>
                             <div className={styles.receivingHistoryTableWrap}>
                               <table className={styles.receivingHistoryTable}>
-                                <thead><tr><th>QC Date</th><th>Receipt</th><th>Allocated</th><th>A</th><th>B</th><th>C</th></tr></thead>
+                                <thead><tr><th>QC Date</th><th>Incoming Goods Date</th><th>Allocated</th><th>A</th><th>B</th><th>C</th></tr></thead>
                                 <tbody>
                                   {adjustedRows.map((row) => {
                                     return (
                                       <tr key={row.id}>
                                         <td>{formatDateLabel(row.finished_at || row.created_at)}</td>
-                                        <td>{(selectedProductDetail.receipts || []).find((receipt) => String(receipt.id) === String(row.material_po_receipt_id))?.supplier_sj || '-'}</td>
+                                        <td>{formatDateLabel((selectedProductDetail.receipts || []).map(receipt => receipt.receive_date).filter(date => date && String(date).slice(0, 10) <= String(getQcRowActivityDate(row)).slice(0, 10)).sort().at(-1))}</td>
                                         <td>{formatNumber(row.allocated_qty)}</td>
                                         <td>{formatNumber(row.adjusted.qtyA)}</td>
                                         <td>{formatNumber(row.adjusted.qtyB)}</td>

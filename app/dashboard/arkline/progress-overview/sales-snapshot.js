@@ -1,4 +1,5 @@
 'use client'
+import { startForPeriod, periodKey, periodBoundary, PeriodDateField } from './snapshot-period-controls'
 
 import Link from 'next/link'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -57,75 +58,7 @@ async function orderCacheRequest(body, signal) {
   return data
 }
 
-function startForPeriod(today, period) {
-  const date = new Date(`${today}T00:00:00Z`)
-  if (period === 'monthly') {
-    date.setUTCDate(1)
-    date.setUTCMonth(date.getUTCMonth() - 2)
-  } else if (period === 'annually') {
-    date.setUTCMonth(0, 1)
-    date.setUTCFullYear(date.getUTCFullYear() - 2)
-  } else {
-    date.setUTCDate(date.getUTCDate() - 29)
-  }
-  return date.toISOString().slice(0, 10)
-}
-
-function periodKey(date, period) {
-  return period === 'annually' ? date.slice(0, 4) : period === 'monthly' ? date.slice(0, 7) : date
-}
-
-function periodBoundary(key, period, end, today) {
-  if (period === 'daily') return key
-  if (period === 'monthly') {
-    if (!end) return `${key}-01`
-    const [year, month] = key.split('-').map(Number)
-    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate()
-    return `${key}-${String(lastDay).padStart(2, '0')}` > today ? today : `${key}-${String(lastDay).padStart(2, '0')}`
-  }
-  return end && `${key}-12-31` > today ? today : `${key}-${end ? '12-31' : '01-01'}`
-}
-
-const monthOptions = Array.from({ length: 12 }, (_, index) => ({
-  value: String(index + 1).padStart(2, '0'),
-  label: new Intl.DateTimeFormat('en-US', { month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(2024, index, 1)))
-}))
-
-function PeriodDateField({ label, period, value, today, onChange }) {
-  const [year, month = '01', day = '01'] = value.split('-')
-  const years = Array.from({ length: Number(today.slice(0, 4)) - 2015 + 1 }, (_, index) => String(Number(today.slice(0, 4)) - index))
-  const days = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate()
-  const latestMonth = today.slice(0, 7)
-  const change = (nextYear, nextMonth, nextDay) => {
-    if (period === 'annually') return onChange(nextYear)
-    if (period === 'monthly') {
-      const next = `${nextYear}-${nextMonth}`
-      return onChange(next > latestMonth ? latestMonth : next)
-    }
-    const maxDay = new Date(Date.UTC(Number(nextYear), Number(nextMonth), 0)).getUTCDate()
-    const next = `${nextYear}-${nextMonth}-${String(Math.min(Number(nextDay), maxDay)).padStart(2, '0')}`
-    onChange(next > today ? today : next)
-  }
-  return <div className={styles.dateField} role="group" aria-label={`${label} ${period === 'annually' ? 'year' : period === 'monthly' ? 'month' : 'date'}`}>
-    <span>{label}</span>
-    <div className={styles.dateParts}>
-      {period !== 'annually' && <select aria-label={`${label} month`} value={month}
-        onChange={event => change(year, event.target.value, day)}>
-        {monthOptions.map(option => <option key={option.value} value={option.value}
-          disabled={`${year}-${option.value}` > latestMonth}>{option.label}</option>)}
-      </select>}
-      {period === 'daily' && <select aria-label={`${label} day`} value={day}
-        onChange={event => change(year, month, event.target.value)}>
-        {Array.from({ length: days }, (_, index) => String(index + 1).padStart(2, '0')).map(option =>
-          <option key={option} value={option} disabled={`${year}-${month}-${option}` > today}>{Number(option)}</option>)}
-      </select>}
-      <select aria-label={`${label} year`} value={year}
-        onChange={event => change(event.target.value, month, day)}>
-        {years.map(option => <option key={option} value={option}>{option}</option>)}
-      </select>
-    </div>
-  </div>
-}
+// Period controls are shared with Endorsement Snapshot.
 
 function SizeBreakdownChart({ product }) {
   const sizes = [...(product.sizes || [])].sort((a, b) => Number(b.quantity || 0) - Number(a.quantity || 0))
@@ -372,7 +305,7 @@ function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
   const [width, setWidth] = useState(900)
   const chartRef = useRef(null)
   const chartId = useId().replace(/[^a-zA-Z0-9_-]/g, '')
-  const rangeKey = `${from}|${to}`
+  const rangeKey = `${from}|${to}|${period}`
 
   useEffect(() => {
     const element = chartRef.current
@@ -387,11 +320,11 @@ function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
   useEffect(() => {
     if (ordersBusy) return
     const controller = new AbortController()
-    void orderCacheRequest({ shopId, from, to, mode: 'product-trends' }, controller.signal)
+    void orderCacheRequest({ shopId, from, to, period, mode: 'product-trends' }, controller.signal)
       .then(result => { if (!controller.signal.aborted) { setData({ ...result, rangeKey }); setError(null) } })
       .catch(issue => { if (!controller.signal.aborted) setError({ rangeKey, message: issue.message }) })
     return () => controller.abort()
-  }, [shopId, from, to, rangeKey, ordersBusy])
+  }, [shopId, from, to, period, rangeKey, ordersBusy])
 
   const current = data?.rangeKey === rangeKey && !ordersBusy ? data : null
   const currentError = error?.rangeKey === rangeKey ? error.message : ''
@@ -438,7 +371,7 @@ function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
     {currentError && <p className={styles.error} role="alert">{currentError}</p>}
     <div ref={chartRef} className={styles.chartViewport} aria-busy={!current && !currentError}>
       {!current ? <div className={styles.chartPlaceholder}>{currentError ? 'Chart unavailable.' : 'Loading product trends…'}</div>
-          : !trend.series.length ? <div className={styles.chartPlaceholder}>{search ? 'No top 5 products match your search.' : 'No products sold in this period.'}</div>
+          : !trend.series.length ? <div className={styles.chartPlaceholder}>{search ? 'No products match your search.' : 'No products sold in this period.'}</div>
           : <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img"
             aria-label={`Top selling products by ${period} period`}
             onPointerMove={event => {
@@ -468,14 +401,17 @@ function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
               textAnchor="middle" className={styles.chartAxis}>Units sold</text>
             {trend.series.map((series, seriesIndex) => {
               const color = productLineColors[seriesIndex % productLineColors.length]
+              const dash = seriesIndex < productLineColors.length ? undefined
+                : seriesIndex < productLineColors.length * 2 ? '8 5' : '2 4'
               const muted = activeKey && activeKey !== series.key
               return <g key={series.key} opacity={muted ? .18 : 1}>
-                <path d={areaFor(series)} fill={`url(#${chartId}-area-${seriesIndex})`} />
-                <path d={lineFor(series)} fill="none" stroke={color} strokeWidth="7"
+                {trend.series.length <= 5 && <path d={areaFor(series)} fill={`url(#${chartId}-area-${seriesIndex})`} />}
+                {trend.series.length <= 5 && <path d={lineFor(series)} fill="none" stroke={color} strokeWidth="7"
                   strokeLinecap="round" strokeLinejoin="round" className={styles.productTrendLineShadow} />
+                }
                 <path d={lineFor(series)} fill="none" stroke={color}
                   strokeWidth={activeKey === series.key ? 3.5 : 2.75}
-                  strokeLinecap="round" strokeLinejoin="round" />
+                  strokeDasharray={dash} strokeLinecap="round" strokeLinejoin="round" />
                 {series.values.map((value, index) => {
                   if (value <= 0 || (trend.buckets.length > 90 && index % markerEvery !== 0 &&
                     index !== trend.buckets.length - 1 && hover !== index)) return null
@@ -511,7 +447,9 @@ function TopProductChart({ shopId, from, to, period, search, ordersBusy }) {
         className={`${styles.productTrendLegendButton} ${activeKey === series.key ? styles.productTrendLegendActive : ''} ${activeKey && activeKey !== series.key ? styles.productTrendLegendMuted : ''}`.trim()}
         aria-pressed={activeKey === series.key} aria-label={`Highlight ${series.label}, ${formatShare(series.sharePercent)} of ${showSizes ? 'SKU units' : 'shown product units'} in the selected range`}
         onClick={() => setHighlightedKey(current => current === series.key ? null : series.key)}>
-        <i style={{ background: productLineColors[index % productLineColors.length] }} />{series.label}
+        <i style={index < productLineColors.length
+          ? { background: productLineColors[index] }
+          : { background: 'transparent', height: 0, borderTop: `3px ${index < productLineColors.length * 2 ? 'dashed' : 'dotted'} ${productLineColors[index % productLineColors.length]}` }} />{series.label}
         <small className={styles.productTrendLegendShare}>({formatShare(series.sharePercent)})</small>
       </button>)}
       {!!weekBoundaries.length && <span className={styles.productTrendWeekLegend}><i aria-hidden="true" />Week boundary (Sunday)</span>}
@@ -769,7 +707,7 @@ function OrdersPreview({ shopId, today, search = '', onUpdated }) {
         <div className={styles.chartDates}>
           <PeriodDateField label="From" period={period} value={fromKey} today={today}
             onChange={value => updateRange({ fromKey: value })} />
-          <span className={styles.dateSeparator} aria-hidden="true">||</span>
+          <span className={styles.dateSeparator} aria-hidden="true">–</span>
           <PeriodDateField label="To" period={period} value={toKey} today={today}
             onChange={value => updateRange({ toKey: value })} />
         </div>

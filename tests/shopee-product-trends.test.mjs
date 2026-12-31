@@ -43,3 +43,44 @@ test('product trend query aggregates top SKU by WIB day and size', async () => {
     assert.deepEqual(sizes.series.map(series => Math.round(series.sharePercent * 10) / 10), [16.7, 83.3])
   } finally { await db.close() }
 })
+
+test('monthly trend includes every SKU that reached a monthly top five, with its other months retained', async () => {
+  const db = new PGlite()
+  try {
+    await db.exec(`
+      create role anon; create role authenticated; create role service_role;
+      create table public.shopee_order_cache (
+        environment text, shop_id text, order_sn text, created_at timestamptz, status text, items jsonb
+      );
+      create function public.shopee_canonical_item_sku(text, text, text, text)
+      returns text language sql as $$ select $1 $$;
+    `)
+    const addOrder = async (month, quantities, status = 'COMPLETED') => {
+      const items = Object.entries(quantities).map(([sku, quantity]) =>
+        ({ itemSku: sku, name: `Product ${sku}`, size: 'M', quantity }))
+      await db.query(`insert into public.shopee_order_cache values
+        ('live', 'shop', $1, $2::timestamptz, $3, $4::jsonb)`,
+      [`${month}-${status}`, `2026-${month}-10T00:00:00Z`, status, JSON.stringify(items)])
+    }
+    await addOrder('10', { A: 10, B: 9, C: 8, D: 7, E: 6, F: 1 })
+    await addOrder('11', { A: 10, B: 9, C: 8, D: 7, E: 1, F: 6 })
+    await addOrder('12', { A: 10, B: 9, C: 8, D: 7, E: 2, F: 1, G: 6 })
+    await addOrder('12', { Z: 1000 }, 'CANCELLED')
+    await db.exec(await readFile(new URL('../supabase/20270118090000_shopee_top_product_trends_per_bucket.sql', import.meta.url), 'utf8'))
+    const monthly = (await db.query(`select public.shopee_top_product_trends(
+      'live', 'shop', '2026-10-01', '2026-12-31', 'monthly') as trend`)).rows[0].trend
+    assert.deepEqual(monthly.products.map(product => product.sku).sort(), ['A', 'B', 'C', 'D', 'E', 'F', 'G'])
+    assert.deepEqual(monthly.points.filter(point => point.sku === 'E').map(point => point.quantity), [6, 1, 2])
+    assert.deepEqual(monthly.points.filter(point => point.sku === 'F').map(point => point.quantity), [1, 6, 1])
+    assert.ok(monthly.points.every(point => point.sku !== 'Z'))
+    const series = buildTopProductSeries(monthly, {
+      from: '2026-10-01', to: '2026-12-31', period: 'monthly'
+    }).series
+    assert.equal(series.length, 7)
+    assert.deepEqual(series.find(entry => entry.sku === 'E').values, [6, 1, 2])
+    assert.deepEqual(series.find(entry => entry.sku === 'G').values, [0, 0, 6])
+    const annual = (await db.query(`select public.shopee_top_product_trends(
+      'live', 'shop', '2026-10-01', '2026-12-31', 'annually') as trend`)).rows[0].trend
+    assert.deepEqual(annual.products.map(product => product.sku), ['A', 'B', 'C', 'D', 'E'])
+  } finally { await db.close() }
+})

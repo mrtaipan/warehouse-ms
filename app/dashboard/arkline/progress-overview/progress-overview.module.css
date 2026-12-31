@@ -762,6 +762,30 @@
   box-shadow: 0 10px 18px rgba(15, 23, 42, 0.14);
 }
 
+.productionControls, .productionSwitch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.productionControls {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: max-content minmax(0, 240px);
+  align-items: end;
+  gap: 10px;
+}
+.typeToggle { display: inline-flex; align-self: flex-start; align-items: stretch; width: fit-content; min-height: 36px; padding: 3px; border: 1px solid #dbe4f0; border-radius: 10px; background: #f8fafc; }
+.typeToggle button { padding: 4px 9px; border: 0; border-radius: 6px; background: transparent; color: #64748b; font-size: 11px; font-weight: 700; cursor: pointer; }
+.typeToggle button[aria-pressed='true'] { background: #111827; color: #fff; }
+.typeToggle button:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
+.productionSwitch { gap: 2px; padding: 3px; border: 1px solid #dbe4ee; border-radius: 10px; background: #f8fafc; }
+.productionSwitch button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 0; border-radius: 7px; background: transparent; color: #475569; font-size: 12px; font-weight: 600; cursor: pointer; }
+.productionSwitch button[aria-pressed='true'] { background: #111827; color: #fff; }
+.productionSwitch button:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
+.productionSwitch svg { width: 15px; height: 15px; }
+
 .monthPill {
   min-height: 38px;
   padding: 0 16px;
@@ -861,6 +885,8 @@
   min-width: 0;
 }
 
+.materialInventoryNote { margin: 0; color: #64748b; font-size: 12px; }
+
 .inventorySnapshotHeader {
   display: flex;
   align-items: flex-end;
@@ -892,7 +918,7 @@
 
 .inventoryFilters {
   display: grid;
-  grid-template-columns: repeat(4, minmax(160px, 1fr)) auto;
+  grid-template-columns: max-content repeat(3, minmax(140px, 1fr)) auto auto;
   gap: 10px;
   align-items: end;
   padding: 0;
@@ -1013,6 +1039,23 @@
 
 .inventoryTable td.inventoryQtyCell:not(:last-child) {
   font-weight: 400 !important;
+}
+
+.inventoryMatrixTable tbody td.inventoryDifferenceWmsOnly {
+  background: #087443 !important;
+  color: #fff !important;
+  font-weight: 800 !important;
+}
+
+.inventoryMatrixTable tbody td.inventoryDifferenceWmsOnly span,
+.inventoryMatrixTable tbody td.inventoryDifferenceShopeeOnly span {
+  color: #fff !important;
+}
+
+.inventoryMatrixTable tbody td.inventoryDifferenceShopeeOnly {
+  background: #9a3412 !important;
+  color: #fff !important;
+  font-weight: 800 !important;
 }
 
 .inventoryTable tfoot th {
